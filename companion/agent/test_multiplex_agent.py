@@ -206,8 +206,12 @@ class SessionsTest(Base):
             self.assertEqual(prepared["title"], "add dark mode")
             self.assertIn(f"claude --resume {sid}", prepared["command"])
             self.assertTrue((self.b.project("Work/app") / f"{sid}.jsonl").exists())
+            time.sleep(1.1)
+            os.utime(self.b.project("Work/app") / f"{sid}.jsonl")
             listed = agent.cmd_sessions_list(cfg, 10)
             self.assertEqual([s["id"] for s in listed["sessions"]], [sid])
+            # Pulled from the hub, it is still the other machine's session.
+            self.assertEqual(listed["sessions"][0]["machine"], "alpha")
 
     def test_bad_session_ids_are_refused(self):
         with self.a.use():

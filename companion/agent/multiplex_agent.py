@@ -253,9 +253,13 @@ def git_env(cfg: dict) -> dict:
     env["GIT_TERMINAL_PROMPT"] = "0"
     key = cfg.get("key")
     if key:
+        # The hub's host key is remembered in the companion's own file, not
+        # in the user's ~/.ssh/known_hosts.
+        known = config_path().parent / "known_hosts"
         env["GIT_SSH_COMMAND"] = (
             f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o BatchMode=yes "
-            "-o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+            f"-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={shlex.quote(str(known))} "
+            "-o ConnectTimeout=15"
         )
     return env
 
@@ -949,8 +953,12 @@ def cmd_sessions_list(cfg: dict, limit: int) -> dict:
     for t in projects.glob("*/*.jsonl") if projects.is_dir() else []:
         sid = t.stem
         mtime = int(t.stat().st_mtime)
-        if sid in found and found[sid].get("updated", 0) >= mtime:
-            continue
+        if sid in found:
+            # The hub's record stands unless work went on here since: a copy
+            # pulled from the hub is newer on disk but the same session.
+            hub_copy = repo_dir() / "claude" / "projects" / portable_project(t.parent.name) / t.name
+            if found[sid].get("updated", 0) >= mtime or file_bytes(hub_copy) == file_bytes(t):
+                continue
         info = read_transcript(t)
         found[sid] = {
             "id": sid,
