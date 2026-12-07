@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app/terminal_fonts.dart';
 import 'app/multiplex_app.dart';
+import 'companion/companion_service.dart';
 import 'data/vault_backend.dart';
 import 'data/vault_store.dart';
 import 'platform/home_widget_sync.dart';
@@ -31,6 +32,8 @@ Future<void> main() async {
   NetworkWatcher(sessions);
   // Looks for a new version on GitHub (Android, at most once a day).
   final updates = UpdateController(store: store, platform: const AndroidUpdatePlatform());
-  runApp(MultiplexApp(store: store, sessions: sessions, updates: updates));
+  // Claude's questions from companion computers, and memory sync setup.
+  final companion = CompanionService(store, sessions);
+  runApp(MultiplexApp(store: store, sessions: sessions, updates: updates, companion: companion));
   unawaited(updates.start());
 }

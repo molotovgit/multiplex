@@ -1,0 +1,87 @@
+import 'package:flutter/material.dart';
+
+import '../../app/app_scope.dart';
+import '../../app/theme.dart';
+import '../../companion/companion_scope.dart';
+import 'inbox_sheet.dart';
+import 'memory_setup_screen.dart';
+
+/// Opens the Claude memory setup once, the first time the unlocked app
+/// shows. Sits inside the lock, so nothing shows before unlocking.
+class CompanionFirstRun extends StatefulWidget {
+  const CompanionFirstRun({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<CompanionFirstRun> createState() => _CompanionFirstRunState();
+}
+
+class _CompanionFirstRunState extends State<CompanionFirstRun> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || CompanionScope.read(context) == null) return;
+      if (!AppScope.store(context).companion.onboarded) MemorySetupScreen.open(context, firstRun: true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// A small pill over every screen while Claude waits for an answer. It
+/// says only how many, so nothing private shows over a locked app; the
+/// sheet behind it asks to unlock first when app lock is on.
+class InboxPill extends StatelessWidget {
+  const InboxPill({super.key, required this.navigatorKey, required this.child});
+
+  final GlobalKey<NavigatorState> navigatorKey;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = CompanionScope.maybeOf(context)?.pending.length ?? 0;
+    final colors = AppColorsTheme.of(context);
+    return Stack(
+      children: [
+        child,
+        ValueListenableBuilder(
+          valueListenable: InboxSheet.showing,
+          builder: (context, sheets, pill) => sheets == 0 && count > 0 ? pill! : const SizedBox.shrink(),
+          child: Positioned(
+            right: 16,
+            bottom: MediaQuery.paddingOf(context).bottom + 96,
+            child: Material(
+              color: colors.accent,
+              shape: const StadiumBorder(),
+              elevation: 6,
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: () {
+                  final nav = navigatorKey.currentContext;
+                  if (nav != null) InboxSheet.open(nav);
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.smart_toy_outlined, color: colors.onAccent, size: 20),
+                      const SizedBox(width: 8),
+                      Text(
+                        count == 1 ? 'Claude needs you' : 'Claude needs you · $count',
+                        style: TextStyle(color: colors.onAccent, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

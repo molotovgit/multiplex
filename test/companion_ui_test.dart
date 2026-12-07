@@ -1,0 +1,291 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:multiplex/app/app_scope.dart';
+import 'package:multiplex/app/theme.dart';
+import 'package:multiplex/companion/companion_agent.dart';
+import 'package:multiplex/companion/companion_scope.dart';
+import 'package:multiplex/companion/companion_service.dart';
+import 'package:multiplex/companion/companion_settings.dart';
+import 'package:multiplex/data/vault_backend.dart';
+import 'package:multiplex/data/vault_store.dart';
+import 'package:multiplex/sessions/session_manager.dart';
+import 'package:multiplex/src/rust/api/keys.dart';
+import 'package:multiplex/src/rust/api/ssh_types.dart';
+import 'package:multiplex/ui/companion/companion_layer.dart';
+import 'package:multiplex/ui/companion/inbox_sheet.dart';
+import 'package:multiplex/ui/companion/memory_setup_screen.dart';
+import 'package:multiplex/ui/keys/key_tools.dart';
+
+import 'security/fakes.dart';
+
+class _Keys implements KeyTools {
+  int made = 0;
+
+  @override
+  Future<KeyPairInfo> generate(KeyKind kind, {required String comment, String? passphrase}) async {
+    made++;
+    return KeyPairInfo(
+      privatePem: 'PRIVATE',
+      publicOpenssh: 'ssh-ed25519 AAAAsync $comment',
+      fingerprint: 'SHA256:sync',
+      algorithm: 'ssh-ed25519',
+      comment: comment,
+      encrypted: false,
+    );
+  }
+
+  @override
+  Future<KeyPairInfo> inspect(String pem, {String? passphrase}) => throw UnimplementedError();
+
+  @override
+  bool isEncrypted(String pem) => false;
+}
+
+/// A computer whose inbox holds [requests] once; later polls never end,
+/// so no timers are left behind.
+class _Computer {
+  _Computer(this.requests);
+
+  final List<Map<String, dynamic>> requests;
+  final answers = <String, Map<String, dynamic>>{};
+  bool _given = false;
+
+  Future<ExecOutput> run(String command) {
+    if (command.contains('inbox wait')) {
+      if (_given) return Completer<ExecOutput>().future;
+      _given = true;
+      return Future.value(_out({'requests': requests, 'notices': <Object>[]}));
+    }
+    final id = RegExp(r"inbox answer '(\w+)'").firstMatch(command)?.group(1);
+    if (id != null) {
+      final b64 = RegExp(r'printf %s (\S+) \| base64 -d').firstMatch(command)!.group(1)!;
+      answers[id] = jsonDecode(utf8.decode(base64.decode(b64))) as Map<String, dynamic>;
+    }
+    return Future.value(_out({'ok': true}));
+  }
+
+  static ExecOutput _out(Object json) =>
+      ExecOutput(stdout: jsonEncode(json), stderr: '', exitCode: 0, truncated: false);
+}
+
+void main() {
+  late VaultStore store;
+  late SessionManager sessions;
+  late CompanionService companion;
+
+  setUp(() async {
+    store = await VaultStore.open(MemoryBackend());
+    sessions = SessionManager(store);
+    companion = CompanionService(
+      store,
+      sessions,
+      notify: (_, _) async {},
+      retryDelay: Duration.zero,
+      pollGap: Duration.zero,
+    );
+  });
+
+  tearDown(() => companion.dispose());
+
+  Future<void> show(WidgetTester tester, Widget home) async {
+    // A tall phone, so whole cards are laid out and tappable.
+    tester.view.physicalSize = const Size(420, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      AppScope(
+        vault: store,
+        manager: sessions,
+        child: MaterialApp(
+          navigatorKey: nav,
+          theme: AppTheme.build(store.activeTheme),
+          home: home,
+          builder: (context, child) => CompanionScope(
+            service: companion,
+            child: InboxPill(navigatorKey: nav, child: child!),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  group('Memory setup', () {
+    testWidgets('GitHub: checks the repository, makes one key and saves the choice', (tester) async {
+      final keys = _Keys();
+      await show(tester, MemorySetupScreen(keys: keys));
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Done')).onPressed, isNull);
+
+      await tester.enterText(find.byType(TextField).first, 'just-a-name');
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('owner/name'), findsWidgets);
+      expect(keys.made, 0);
+
+      await tester.enterText(find.byType(TextField).first, 'https://github.com/me/claude-memory');
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('Add this deploy key on GitHub'), findsOneWidget);
+      expect(find.text('ssh-ed25519 AAAAsync multiplex-memory'), findsOneWidget);
+      expect(keys.made, 1);
+      expect(store.keys.single.name, 'Claude memory sync');
+
+      await tester.tap(find.text('Carry sessions too'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      final saved = store.companion;
+      expect(saved.onboarded, isTrue);
+      expect(saved.hub, MemoryHub.github);
+      expect(saved.repository, 'me/claude-memory');
+      expect(saved.syncKeyId, store.keys.single.id);
+      expect(saved.syncSessions, isFalse);
+      expect(saved.remoteUrl(null), 'git@github.com:me/claude-memory.git');
+    });
+
+    testWidgets('first run: "Not now" lets the user in and does not ask again', (tester) async {
+      await show(tester, const CompanionFirstRun(child: Scaffold(body: Text('home'))));
+      expect(find.text('Your Claude, on every computer'), findsOneWidget);
+      await tester.tap(find.text('Not now'));
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+      expect(store.companion.onboarded, isTrue);
+      expect(store.companion.hub, MemoryHub.none);
+
+      await show(tester, const CompanionFirstRun(child: Scaffold(body: Text('again'))));
+      expect(find.text('Your Claude, on every computer'), findsNothing);
+    });
+
+    testWidgets('a server hub needs a saved server', (tester) async {
+      await show(tester, MemorySetupScreen(keys: _Keys()));
+      await tester.tap(find.text('Your server'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Add your server on the Hosts tab'), findsOneWidget);
+    });
+  });
+
+  group('Inbox', () {
+    final question = {
+      'id': 'q1aaaa',
+      'kind': 'question',
+      'machine': 'omarchy',
+      'cwd': '~/Work/app',
+      'created': 1,
+      'questions': [
+        {
+          'question': 'Which database?',
+          'header': 'DB',
+          'multiSelect': false,
+          'options': [
+            {'label': 'Postgres', 'description': 'Server'},
+            {'label': 'SQLite', 'description': 'File'},
+          ],
+        },
+      ],
+    };
+    final permission = {
+      'id': 'p1aaaa',
+      'kind': 'permission',
+      'machine': 'omarchy',
+      'created': 2,
+      'tool': 'Bash',
+      'detail': 'rm -rf build',
+    };
+    final sudo = {'id': 's1aaaa', 'kind': 'sudo', 'machine': 'omarchy', 'created': 3, 'command': 'pacman -Syu'};
+
+    Future<_Computer> watch(WidgetTester tester, List<Map<String, dynamic>> requests) async {
+      final pc = _Computer(requests);
+      companion.watch('s', 'h1', CompanionAgent(pc.run));
+      await tester.pumpAndSettle();
+      return pc;
+    }
+
+    testWidgets('the pill counts questions without showing them, and opens the answers', (tester) async {
+      await show(tester, const Scaffold(body: Text('home')));
+      expect(find.textContaining('Claude needs you'), findsNothing);
+      await watch(tester, [question, permission]);
+      expect(find.text('Claude needs you · 2'), findsOneWidget);
+      expect(find.text('Which database?'), findsNothing);
+      await tester.tap(find.text('Claude needs you · 2'));
+      await tester.pumpAndSettle();
+      expect(find.text('Which database?'), findsOneWidget);
+      expect(find.text('Allow Bash?'), findsOneWidget);
+    });
+
+    testWidgets('a question is answered with a picked option or typed text', (tester) async {
+      final pc = await watch(tester, [question]);
+      await show(tester, InboxSheet(unlock: FakeUnlock()));
+      final send = find.widgetWithText(FilledButton, 'Send');
+      expect(tester.widget<FilledButton>(send).onPressed, isNull);
+      await tester.tap(find.text('SQLite'));
+      await tester.pumpAndSettle();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(pc.answers['q1aaaa'], {
+        'answers': {'Which database?': 'SQLite'},
+      });
+      expect(find.text('All answered'), findsOneWidget);
+    });
+
+    testWidgets('typed text wins over a picked option', (tester) async {
+      final pc = await watch(tester, [question]);
+      await show(tester, InboxSheet(unlock: FakeUnlock()));
+      await tester.tap(find.text('Postgres'));
+      await tester.enterText(find.byType(TextField), 'DuckDB please');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pumpAndSettle();
+      expect(pc.answers['q1aaaa'], {
+        'answers': {'Which database?': 'DuckDB please'},
+      });
+    });
+
+    testWidgets('allowing needs the fingerprint; denying sends the reason', (tester) async {
+      final pc = await watch(tester, [permission]);
+      final unlock = FakeUnlock(false);
+      await show(tester, InboxSheet(unlock: unlock));
+      await tester.tap(find.text('Allow'));
+      await tester.pumpAndSettle();
+      expect(unlock.reasons, ['Allow Bash']);
+      expect(pc.answers, isEmpty);
+
+      await tester.enterText(find.byType(TextField), 'use make clean');
+      await tester.tap(find.text('Deny'));
+      await tester.pumpAndSettle();
+      expect(pc.answers['p1aaaa'], {'behavior': 'deny', 'message': 'use make clean'});
+    });
+
+    testWidgets('root: asks the password once, keeps it, and sends it after the fingerprint', (tester) async {
+      final pc = await watch(tester, [sudo]);
+      final unlock = FakeUnlock();
+      await show(tester, InboxSheet(unlock: unlock));
+      expect(find.text('pacman -Syu'), findsOneWidget);
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'rootpw');
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(unlock.reasons, ['Run as root on omarchy']);
+      expect(pc.answers['s1aaaa'], {'password': 'rootpw'});
+      expect(companion.rootPassword('h1'), 'rootpw');
+    });
+
+    testWidgets('root with a saved password still needs the fingerprint', (tester) async {
+      companion.saveRootPassword('h1', 'saved');
+      final pc = await watch(tester, [sudo]);
+      final unlock = FakeUnlock(false);
+      await show(tester, InboxSheet(unlock: unlock));
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      expect(pc.answers, isEmpty);
+      unlock.answer = true;
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      expect(pc.answers['s1aaaa'], {'password': 'saved'});
+    });
+  });
+}
