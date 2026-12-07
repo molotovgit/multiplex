@@ -9,6 +9,7 @@ import '../../companion/companion_requests.dart';
 import '../../companion/companion_scope.dart';
 import '../../companion/companion_service.dart';
 import '../common/widgets.dart';
+import 'root_password_dialog.dart';
 
 /// Claude's open questions, permission prompts and root requests from every
 /// companion computer, answered from the phone.
@@ -151,9 +152,9 @@ class _RequestCardState extends State<RequestCard> {
     var password = widget.companion.rootPassword(_request.hostId);
     var remember = false;
     if (password == null) {
-      final asked = await _RootPasswordDialog.ask(context, _request.machine);
-      if (asked == null) return;
-      (password, remember) = asked;
+      final asked = await RootPasswordDialog.ask(context, _request.machine, offerRemember: true);
+      if (asked == null || asked.password.isEmpty) return;
+      (password, remember) = (asked.password, asked.remember);
     }
     if (!await InboxSheet._confirm(widget.unlock, 'Run as root on ${_request.machine}')) return;
     if (remember) widget.companion.saveRootPassword(_request.hostId, password);
@@ -361,63 +362,4 @@ class _OptionTile extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Asks for a computer's root password once, with the choice to keep it
-/// (encrypted in the vault, used only after a fingerprint).
-class _RootPasswordDialog extends StatefulWidget {
-  const _RootPasswordDialog({required this.machine});
-
-  final String machine;
-
-  static Future<(String, bool)?> ask(BuildContext context, String machine) => showDialog<(String, bool)>(
-    context: context,
-    builder: (_) => _RootPasswordDialog(machine: machine),
-  );
-
-  @override
-  State<_RootPasswordDialog> createState() => _RootPasswordDialogState();
-}
-
-class _RootPasswordDialogState extends State<_RootPasswordDialog> {
-  final _password = TextEditingController();
-  bool _remember = true;
-
-  @override
-  void dispose() {
-    _password.dispose();
-    super.dispose();
-  }
-
-  void _done() {
-    if (_password.text.isEmpty) return;
-    Navigator.pop(context, (_password.text, _remember));
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('Password for ${widget.machine}'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        TextField(
-          controller: _password,
-          autofocus: true,
-          obscureText: true,
-          decoration: const InputDecoration(labelText: 'sudo password'),
-          onSubmitted: (_) => _done(),
-        ),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _remember,
-          onChanged: (on) => setState(() => _remember = on ?? false),
-          title: const Text('Remember, unlock with fingerprint'),
-        ),
-      ],
-    ),
-    actions: [
-      TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-      FilledButton(onPressed: _done, child: const Text('Continue')),
-    ],
-  );
 }
