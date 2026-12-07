@@ -209,14 +209,14 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
           tone: NoticeTone.info,
           title: 'Add this deploy key on GitHub',
           text:
-              'In the repository: Settings → Deploy keys → Add deploy key. Paste the key and tick "Allow write '
+              'In the repository: Settings › Deploy keys › Add deploy key. Paste the key and tick "Allow write '
               'access", so computers can share memory.',
         ),
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: colors.raised, borderRadius: BorderRadius.circular(10)),
-          child: MonoText(key.publicOpenssh, selectable: true, maxLines: 4),
+          child: MonoText(key.publicOpenssh, selectable: true),
         ),
         const SizedBox(height: 8),
         Wrap(

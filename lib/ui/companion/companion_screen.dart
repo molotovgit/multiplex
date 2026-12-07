@@ -216,7 +216,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
                 ],
               ),
             ),
-            if (status != null) ...[
+            if (_enrolled && status != null) ...[
               const SectionHeader('Claude memory'),
               ListTile(
                 leading: const Icon(Icons.sync),
@@ -253,7 +253,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
                 onTap: _busy != null ? null : _rootPassword,
               ),
             ],
-            if (status?.omarchy ?? false) ..._omarchy(colors),
+            if (_enrolled && (status?.omarchy ?? false)) ..._omarchy(colors),
             if (_enrolled) ...[
               const SectionHeader('This computer'),
               ListTile(

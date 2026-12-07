@@ -344,11 +344,13 @@ void main() {
         ),
       );
       expect(find.text('Not a companion yet'), findsOneWidget);
-      expect(find.text('Synced 2 min ago'), findsOneWidget);
+      expect(find.text('Synced 2 min ago'), findsNothing);
+      expect(find.text('Lock'), findsNothing);
       await tester.tap(find.text('Set up'));
       await tester.pumpAndSettle();
       expect(enrolled, 1);
       expect(find.text('Companion is on'), findsOneWidget);
+      expect(find.text('Synced 2 min ago'), findsOneWidget);
 
       await tester.tap(find.text('Lock'));
       await tester.pumpAndSettle();

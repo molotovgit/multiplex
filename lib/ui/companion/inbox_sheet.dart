@@ -209,7 +209,7 @@ class _RequestCardState extends State<RequestCard> {
   Widget _code(String code, AppColors colors) => Container(
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(color: colors.raised, borderRadius: BorderRadius.circular(10)),
-    child: MonoText(code, selectable: true, maxLines: 8),
+    child: MonoText(code, selectable: true),
   );
 
   List<Widget> _question(TextTheme text, AppColors colors) {
