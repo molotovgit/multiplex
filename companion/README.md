@@ -22,4 +22,5 @@ Test: `python3 -m unittest discover -s companion/agent`
 | App side: settings, client, service, screens | `flutter test test/companion_test.dart test/companion_ui_test.dart` |
 | The app's commands against the real agent in a shell | `flutter test test/companion_e2e_test.dart` |
 | Three computers (VPS hub, laptop, desktop) as separate sshd instances: git-only key, memory both ways, resuming a session elsewhere, sync off | `flutter test test/companion_machines_test.dart` (needs `/usr/bin/sshd`) |
+| The phone's side without a phone: the app's inbox over real SSH to the real agent; root approved and denied by (simulated) fingerprint, a question answered, and with `MULTIPLEX_REAL_CLAUDE=1` a real Claude Code run that waits for the phone to allow a command | `flutter test test/companion_phone_test.dart` |
 | Screens for the design file, drawn by the real widgets | `flutter test tool/design_shots/companion_shots_test.dart --dart-define=SHOTS_DIR=<folder>` |
