@@ -14,7 +14,11 @@ import 'package:multiplex/data/vault_store.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/keys.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
+import 'package:multiplex/data/models.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
+import 'package:multiplex/ui/companion/companion_screen.dart';
+import 'package:multiplex/ui/companion/companion_settings_section.dart';
+import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
 import 'package:multiplex/ui/companion/memory_setup_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
@@ -267,7 +271,7 @@ void main() {
       await tester.tap(find.text('Approve'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'rootpw');
-      await tester.tap(find.text('Continue'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(unlock.reasons, ['Run as root on omarchy']);
       expect(pc.answers['s1aaaa'], {'password': 'rootpw'});
@@ -286,6 +290,162 @@ void main() {
       await tester.tap(find.text('Approve'));
       await tester.pumpAndSettle();
       expect(pc.answers['s1aaaa'], {'password': 'saved'});
+    });
+  });
+
+  group('Companion screen', () {
+    const host = Host(id: 'h1', label: 'omarchy', address: '10.0.0.2');
+
+    /// Answers like an Omarchy computer with the agent installed.
+    ExecOutput omarchy(String c, List<String> log) {
+      log.add(c);
+      Object json = {'ok': true};
+      if (c.contains(' status')) {
+        json = {
+          'ok': true,
+          'version': '1.0.0',
+          'machine': 'omarchy',
+          'hooks': true,
+          'claude': true,
+          'omarchy': true,
+          'last_sync': DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120,
+          'last_error': '',
+          'pending': 0,
+        };
+      } else if (c.contains("desktop 'themes'")) {
+        json = {
+          'ok': true,
+          'current': 'Matte Black',
+          'themes': ['Matte Black', 'Tokyo Night'],
+        };
+      } else if (c.contains("desktop 'volume'")) {
+        json = {'ok': true, 'volume': 40, 'muted': false};
+      }
+      return _Computer._out(json);
+    }
+
+    testWidgets('sets the computer up and drives the Omarchy desktop', (tester) async {
+      final log = <String>[];
+      var enrolled = 0;
+      await show(
+        tester,
+        Scaffold(
+          body: CompanionPanel(
+            host: host,
+            agent: CompanionAgent((c) async => omarchy(c, log)),
+            enroll: () async {
+              enrolled++;
+              store.updateCompanion(store.companion.withMachine('h1'));
+              return {'ok': true};
+            },
+            remove: () async {},
+            continueWork: (_) {},
+          ),
+        ),
+      );
+      expect(find.text('Not a companion yet'), findsOneWidget);
+      expect(find.text('Synced 2 min ago'), findsOneWidget);
+      await tester.tap(find.text('Set up'));
+      await tester.pumpAndSettle();
+      expect(enrolled, 1);
+      expect(find.text('Companion is on'), findsOneWidget);
+
+      await tester.tap(find.text('Lock'));
+      await tester.pumpAndSettle();
+      expect(log.last, endsWith("desktop 'lock'"));
+
+      await tester.tap(find.text('Theme'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tokyo Night'));
+      await tester.pumpAndSettle();
+      expect(log.last, endsWith("desktop 'theme-set' 'Tokyo Night'"));
+      expect(find.text('Tokyo Night'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'tidy my downloads');
+      await tester.tap(find.byTooltip('Start'));
+      await tester.pumpAndSettle();
+      expect(log.last, endsWith("desktop 'agent' 'tidy my downloads'"));
+    });
+
+    testWidgets('saving a root password turns root on for the computer', (tester) async {
+      store.updateCompanion(store.companion.withMachine('h1'));
+      var enrolled = 0;
+      await show(
+        tester,
+        Scaffold(
+          body: CompanionPanel(
+            host: host,
+            agent: CompanionAgent((c) async => omarchy(c, [])),
+            enroll: () async {
+              enrolled++;
+              return {'ok': true};
+            },
+            remove: () async {},
+            continueWork: (_) {},
+          ),
+        ),
+      );
+      expect(find.text('Off: sudo asks in the terminal'), findsOneWidget);
+      await tester.tap(find.text('Root by fingerprint'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'pw');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(companion.rootPassword('h1'), 'pw');
+      expect(enrolled, 1);
+      expect(find.text('On: sudo asks this phone'), findsOneWidget);
+    });
+
+    testWidgets('continue work prepares the session and runs its command', (tester) async {
+      final ran = <String>[];
+      final agent = CompanionAgent(
+        (c) async => _Computer._out(
+          c.contains('sessions list')
+              ? {
+                  'sessions': [
+                    {
+                      'id': 'abc12345',
+                      'machine': 'laptop',
+                      'cwd': '~/Work/app',
+                      'title': 'add dark mode',
+                      'branch': 'feat/dark',
+                      'updated': 1,
+                    },
+                  ],
+                }
+              : {'ok': true, 'command': "cd '/home/amir/Work/app' && claude --resume 'abc12345'"},
+        ),
+      );
+      await show(tester, ContinueWorkScreen(agent: agent, here: 'omarchy', run: (c) async => ran.add(c)));
+      expect(find.text('add dark mode'), findsOneWidget);
+      expect(find.textContaining('from laptop'), findsOneWidget);
+      await tester.tap(find.text('add dark mode'));
+      await tester.pumpAndSettle();
+      expect(ran, ["cd '/home/amir/Work/app' && claude --resume 'abc12345'"]);
+    });
+
+    testWidgets('settings: sync can be turned off, and sessions with it', (tester) async {
+      await show(
+        tester,
+        Scaffold(
+          body: ListenableBuilder(
+            listenable: store,
+            builder: (_, _) => ListView(children: [CompanionSettingsSection(settings: store.companion)]),
+          ),
+        ),
+      );
+      expect(find.text('Not set up'), findsOneWidget);
+      await tester.tap(find.text('Sync memory'));
+      await tester.pumpAndSettle();
+      expect(store.companion.memorySync, isFalse);
+      final sessionsSwitch = tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Sync sessions'));
+      expect(sessionsSwitch.onChanged, isNull);
+
+      await tester.tap(find.text('Answer Claude from the phone'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('When the computer is locked'));
+      await tester.pumpAndSettle();
+      expect(store.companion.relay, RelayMode.locked);
     });
   });
 }

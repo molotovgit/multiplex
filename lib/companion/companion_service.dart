@@ -179,6 +179,20 @@ class CompanionService extends ChangeNotifier {
     return result;
   }
 
+  /// Hands changed settings (sync on or off, sessions, relay) to every
+  /// connected companion computer. Returns how many could not be reached.
+  Future<int> pushSettings() async {
+    var failed = 0;
+    for (final session in _sessions.sessions.where((s) => settings.isMachine(s.host.id)).toList()) {
+      try {
+        await enroll(session);
+      } catch (_) {
+        failed++;
+      }
+    }
+    return failed;
+  }
+
   /// Prepares the hub repository on the server that keeps it.
   Future<void> prepareHub(LiveSession hubSession, StoredKey key) async {
     final agent = await _installableAgent(hubSession);

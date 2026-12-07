@@ -6,6 +6,7 @@ import '../../app/theme.dart';
 import '../../app/theme_spec.dart';
 import '../../data/app_settings.dart';
 import '../appearance/appearance_screen.dart';
+import '../companion/companion_settings_section.dart';
 import '../common/widgets.dart';
 import 'about_screen.dart';
 import 'app_lock_setup.dart';
@@ -60,6 +61,7 @@ class SettingsScreen extends StatelessWidget {
               _TerminalSection(settings: store.settings),
               _KeyboardSection(layout: KeyBarLayout(store.settings.keyBar)),
               _SecuritySection(unlock: unlock, on: store.settings.appLock, hideScreens: store.settings.hideScreens),
+              CompanionSettingsSection(settings: store.companion),
               const _BackupSection(),
               const _ConnectionsSection(),
               const _AboutSection(),
