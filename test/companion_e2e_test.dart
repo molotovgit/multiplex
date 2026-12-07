@@ -1,0 +1,118 @@
+@TestOn('linux || mac-os')
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:multiplex/companion/companion_agent.dart';
+import 'package:multiplex/companion/companion_requests.dart';
+import 'package:multiplex/companion/companion_settings.dart';
+import 'package:multiplex/src/rust/api/ssh_types.dart';
+
+/// The app's commands, run by a real shell against the real agent, in a
+/// throwaway home folder: what happens over SSH, without the SSH.
+void main() {
+  final python = Process.runSync('sh', ['-c', 'command -v python3 && command -v git']).exitCode == 0;
+  late Directory root;
+  late String home;
+  late String hub;
+
+  Future<ExecOutput> run(String command) async {
+    final r = await Process.run(
+      'sh',
+      ['-c', command],
+      environment: {'HOME': home, 'PATH': Platform.environment['PATH']!},
+    );
+    return ExecOutput(stdout: r.stdout as String, stderr: r.stderr as String, exitCode: r.exitCode, truncated: false);
+  }
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('mx-e2e');
+    home = '${root.path}/home';
+    hub = '${root.path}/hub.git';
+    await Directory('$home/.claude').create(recursive: true);
+    await Process.run('git', ['init', '-q', '--bare', '-b', 'main', hub]);
+  });
+
+  tearDown(() => root.delete(recursive: true));
+
+  test(
+    'installs, syncs memory and relays a permission and sudo to the phone',
+    () async {
+      final script = File('companion/agent/multiplex_agent.py').readAsStringSync();
+      final agent = CompanionAgent(run, script: script);
+      expect(await agent.install(), isNotEmpty);
+
+      File('$home/.claude/CLAUDE.md').writeAsStringSync('# be brief\n');
+      final setup = await agent.setup(
+        machine: 'omarchy',
+        settings: const CompanionSettings(relay: RelayMode.always),
+        remote: hub,
+        hasKey: false,
+        root: true,
+      );
+      expect(setup['ok'], isTrue, reason: '$setup');
+      final shown = await Process.run('git', ['--git-dir', hub, 'show', 'main:claude/CLAUDE.md']);
+      expect(shown.stdout, '# be brief\n');
+
+      final settings = jsonDecode(File('$home/.claude/settings.json').readAsStringSync()) as Map;
+      expect((settings['hooks'] as Map).keys, containsAll(['SessionStart', 'Stop', 'PreToolUse', 'PermissionRequest']));
+      final status = await agent.status();
+      expect(status.hooks, isTrue);
+      expect(status.lastSync, isNotNull);
+
+      // The phone starts watching, then Claude asks for a permission.
+      await agent.waitInbox(timeout: Duration.zero);
+      final hook = await Process.start(
+        'sh',
+        ['-c', r'"$HOME/.local/share/multiplex/multiplex-agent" hook permission'],
+        environment: {'HOME': home, 'PATH': Platform.environment['PATH']!},
+      );
+      hook.stdin.write(
+        jsonEncode({
+          'tool_name': 'Bash',
+          'tool_input': {'command': 'make deploy'},
+          'cwd': '$home/Work',
+        }),
+      );
+      await hook.stdin.close();
+      final batch = await agent.waitInbox(timeout: const Duration(seconds: 10));
+      final request = batch.requests.single;
+      expect(request.title, 'Allow Bash?');
+      expect(request.detail, 'make deploy');
+      expect(request.cwd, '~/Work');
+      await agent.answer(request.id, CompanionRequest.allow());
+      final decision = jsonDecode(await hook.stdout.transform(utf8.decoder).join()) as Map;
+      expect(decision['hookSpecificOutput']['decision'], {'behavior': 'allow'});
+      expect(await hook.exitCode, 0);
+
+      // sudo -A asks the askpass helper, which asks the phone.
+      final askpass = await Process.start(
+        'sh',
+        ['-c', r'"$HOME/.local/share/multiplex/askpass" "[sudo] password for amir:"'],
+        environment: {'HOME': home, 'PATH': Platform.environment['PATH']!},
+      );
+      final sudo = (await agent.waitInbox(known: {}, timeout: const Duration(seconds: 10))).requests.single;
+      expect(sudo.kind, RequestKind.sudo);
+      await agent.answer(sudo.id, CompanionRequest.password(r"it's $ecret"));
+      expect(await askpass.stdout.transform(utf8.decoder).join(), "it's \$ecret\n");
+      expect(await askpass.exitCode, 0);
+
+      // Turning sync off is honoured.
+      final off = await agent.setup(
+        machine: 'omarchy',
+        settings: const CompanionSettings(memorySync: false),
+        remote: hub,
+        hasKey: false,
+        root: false,
+      );
+      expect(off['ok'], isTrue);
+      expect((await agent.sync())['skipped'], 'sync is off');
+      final after = jsonDecode(File('$home/.claude/settings.json').readAsStringSync()) as Map;
+      expect((after['env'] as Map?)?['SUDO_ASKPASS'], isNull);
+    },
+    skip: python ? false : 'needs python3 and git',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+}
