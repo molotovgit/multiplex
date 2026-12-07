@@ -1,0 +1,365 @@
+"""Tests for multiplex-agent: two fake machines share a local bare repository
+as the hub. Run with: python3 -m unittest discover companion/agent"""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parent))
+import multiplex_agent as agent  # noqa: E402
+
+
+class Machine:
+    """A fake home folder; `use()` makes the agent run as this machine."""
+
+    def __init__(self, root: Path, name: str, remote: str):
+        self.home = root / name / "home" / name
+        self.home.mkdir(parents=True)
+        self.name = name
+        self.remote = remote
+
+    def use(self):
+        return mock.patch.dict(os.environ, {"HOME": str(self.home), "CLAUDE_CONFIG_DIR": ""})
+
+    @property
+    def claude(self) -> Path:
+        return self.home / ".claude"
+
+    def project(self, rel: str) -> Path:
+        return self.claude / "projects" / agent.encode_path(str(self.home) + "/" + rel)
+
+    def cfg(self, **over):
+        return {**agent.DEFAULTS, "machine": self.name, "remote": self.remote, **over}
+
+    def sync(self, **over):
+        with self.use():
+            return agent.do_sync(self.cfg(**over))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.hub = self.root / "hub.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.hub)], check=True)
+        self.a = Machine(self.root, "alpha", str(self.hub))
+        self.b = Machine(self.root, "beta", str(self.hub))
+        os.environ.pop("CLAUDE_CONFIG_DIR", None)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+
+class PathsTest(unittest.TestCase):
+    def test_project_names_travel_between_home_folders(self):
+        name = agent.encode_path("/home/amir/Work/app")
+        portable = agent.portable_project(name, "/home/amir")
+        self.assertEqual(portable, "~-Work-app")
+        self.assertEqual(agent.local_project(portable, "/root"), agent.encode_path("/root/Work/app"))
+        self.assertEqual(agent.portable_project(agent.encode_path("/home/amir"), "/home/amir"), "~")
+        # A folder outside home stays as it is.
+        self.assertEqual(agent.portable_project("-srv-app", "/home/amir"), "-srv-app")
+        # /home/amirx is not inside /home/amir.
+        self.assertEqual(agent.portable_path("/home/amirx/a", "/home/amir"), "/home/amirx/a")
+        self.assertEqual(agent.local_path("~/Work", "/root"), "/root/Work")
+
+
+class SyncTest(Base):
+    def test_memory_written_on_one_machine_appears_on_the_other(self):
+        (self.a.claude).mkdir(parents=True)
+        (self.a.claude / "CLAUDE.md").write_text("# rules\nbe brief\n")
+        mem = self.a.project("Work/app") / "memory"
+        mem.mkdir(parents=True)
+        (mem / "MEMORY.md").write_text("- [x](x.md)\n")
+        (self.a.claude / "skills" / "deploy").mkdir(parents=True)
+        (self.a.claude / "skills" / "deploy" / "SKILL.md").write_text("deploy")
+        self.assertTrue(self.a.sync()["ok"])
+
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "# rules\nbe brief\n")
+        self.assertEqual((self.b.project("Work/app") / "memory" / "MEMORY.md").read_text(), "- [x](x.md)\n")
+        self.assertTrue((self.b.claude / "skills" / "deploy" / "SKILL.md").exists())
+
+    def test_machine_state_is_never_synced(self):
+        self.a.claude.mkdir(parents=True)
+        (self.a.claude / ".credentials.json").write_text("secret")
+        (self.a.claude / "settings.json").write_text("{}")
+        (self.a.claude / "CLAUDE.md").write_text("x")
+        self.a.sync()
+        self.b.sync()
+        self.assertFalse((self.b.claude / ".credentials.json").exists())
+        self.assertFalse((self.b.claude / "settings.json").exists())
+
+    def test_both_machines_editing_memory_keeps_both_lines(self):
+        for m in (self.a, self.b):
+            m.claude.mkdir(parents=True)
+        (self.a.claude / "CLAUDE.md").write_text("base\n")
+        self.a.sync()
+        self.b.sync()
+        (self.a.claude / "CLAUDE.md").write_text("base\nfrom alpha\n")
+        (self.b.claude / "CLAUDE.md").write_text("base\nfrom beta\n")
+        self.assertTrue(self.a.sync()["ok"])
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertTrue(self.a.sync()["ok"])
+        for m in (self.a, self.b):
+            text = (m.claude / "CLAUDE.md").read_text()
+            self.assertIn("from alpha", text)
+            self.assertIn("from beta", text)
+
+    def test_deleting_on_one_machine_deletes_everywhere(self):
+        self.a.claude.mkdir(parents=True)
+        (self.a.claude / "commands").mkdir()
+        (self.a.claude / "commands" / "old.md").write_text("old")
+        self.a.sync()
+        self.b.sync()
+        self.assertTrue((self.b.claude / "commands" / "old.md").exists())
+        (self.b.claude / "commands" / "old.md").unlink()
+        self.b.sync()
+        self.a.sync()
+        self.assertFalse((self.a.claude / "commands" / "old.md").exists())
+
+    def test_changed_here_deleted_there_keeps_the_change(self):
+        self.a.claude.mkdir(parents=True)
+        (self.a.claude / "CLAUDE.md").write_text("v1\n")
+        self.a.sync()
+        self.b.sync()
+        (self.b.claude / "CLAUDE.md").unlink()
+        self.b.sync()
+        (self.a.claude / "CLAUDE.md").write_text("v2\n")
+        result = self.a.sync()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v2\n")
+
+    def test_sessions_follow_the_setting(self):
+        proj = self.a.project("Work/app")
+        proj.mkdir(parents=True)
+        line = {
+            "type": "user",
+            "cwd": str(self.a.home / "Work/app"),
+            "gitBranch": "main",
+            "message": {"content": "fix the login bug"},
+        }
+        (proj / "1234abcd-0000.jsonl").write_text(json.dumps(line) + "\n")
+        self.a.sync(sessions=False)
+        self.b.sync()
+        self.assertFalse((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
+        self.a.sync(sessions=True)
+        self.b.sync()
+        self.assertTrue((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
+
+    def test_sync_off_does_nothing(self):
+        self.a.claude.mkdir(parents=True)
+        (self.a.claude / "CLAUDE.md").write_text("x")
+        self.assertEqual(self.a.sync(sync=False)["skipped"], "sync is off")
+        self.assertEqual(
+            subprocess.run(
+                ["git", "-C", str(self.hub), "rev-parse", "-q", "--verify", "main"], capture_output=True
+            ).returncode,
+            1,
+        )
+
+    def test_unreachable_hub_reports_an_error(self):
+        self.a.claude.mkdir(parents=True)
+        (self.a.claude / "CLAUDE.md").write_text("x")
+        result = self.a.sync(remote=str(self.root / "missing.git"))
+        self.assertFalse(result["ok"])
+        with self.a.use():
+            status = json.loads(agent.status_path().read_text())
+        self.assertTrue(status["last_error"])
+
+
+class SessionsTest(Base):
+    def test_a_session_from_one_machine_can_be_resumed_on_another(self):
+        proj = self.a.project("Work/app")
+        proj.mkdir(parents=True)
+        sid = "5f2a9c1e-aaaa-bbbb-cccc-000000000001"
+        lines = [
+            {
+                "type": "user",
+                "cwd": str(self.a.home / "Work/app"),
+                "gitBranch": "feat/x",
+                "message": {"content": "add dark mode"},
+            },
+            {"type": "assistant", "cwd": str(self.a.home / "Work/app")},
+        ]
+        (proj / f"{sid}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+        self.a.sync()
+
+        with self.b.use():
+            self.b.claude.mkdir(parents=True)
+            cfg = self.b.cfg()
+            listed = agent.cmd_sessions_list(cfg, 10)
+            self.assertEqual(listed["sessions"], [])
+            prepared = agent.cmd_sessions_prepare(cfg, sid)
+            self.assertTrue(prepared["ok"], prepared)
+            self.assertEqual(prepared["cwd"], str(self.b.home / "Work/app"))
+            self.assertEqual(prepared["branch"], "feat/x")
+            self.assertEqual(prepared["title"], "add dark mode")
+            self.assertIn(f"claude --resume {sid}", prepared["command"])
+            self.assertTrue((self.b.project("Work/app") / f"{sid}.jsonl").exists())
+            listed = agent.cmd_sessions_list(cfg, 10)
+            self.assertEqual([s["id"] for s in listed["sessions"]], [sid])
+
+    def test_bad_session_ids_are_refused(self):
+        with self.a.use():
+            self.assertFalse(agent.cmd_sessions_prepare(self.a.cfg(), "x; rm -rf ~")["ok"])
+
+
+class HooksTest(Base):
+    def test_hooks_are_added_once_and_removed_cleanly(self):
+        with self.a.use():
+            self.a.claude.mkdir(parents=True)
+            mine = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}, "model": "opus"}
+            agent.settings_path().write_text(json.dumps(mine))
+            cfg = self.a.cfg(root=True)
+            agent.install_hooks(cfg)
+            agent.install_hooks(cfg)
+            settings = json.loads(agent.settings_path().read_text())
+            self.assertEqual(len(settings["hooks"]["Stop"]), 2)
+            self.assertEqual(len(settings["hooks"]["PermissionRequest"]), 1)
+            self.assertTrue(settings["env"]["SUDO_ASKPASS"].endswith("askpass"))
+            self.assertTrue(agent.hooks_installed())
+            agent.uninstall_hooks()
+            self.assertEqual(json.loads(agent.settings_path().read_text()), mine)
+
+    def test_broken_settings_are_left_alone(self):
+        with self.a.use():
+            self.a.claude.mkdir(parents=True)
+            agent.settings_path().write_text("{not json")
+            with self.assertRaises(agent.SyncError):
+                agent.install_hooks(self.a.cfg())
+            self.assertEqual(agent.settings_path().read_text(), "{not json")
+
+
+class RelayTest(Base):
+    def run_hook(self, func, event, answer):
+        """Runs a hook while a fake phone watches the inbox and answers."""
+        result = {}
+
+        def phone():
+            for _ in range(200):
+                agent.heartbeat_path().touch()
+                items = agent.inbox_items()
+                asks = [i for i in items if i["kind"] != "notice"]
+                if asks:
+                    result["request"] = asks[0]
+                    agent.cmd_inbox_answer(asks[0]["id"], answer)
+                    return
+                time.sleep(0.02)
+
+        agent.state_dir().mkdir(parents=True, exist_ok=True)
+        agent.heartbeat_path().touch()
+        t = threading.Thread(target=phone)
+        t.start()
+        result["out"] = func(self.a.cfg(), event)
+        t.join()
+        return result
+
+    def test_a_question_is_answered_from_the_phone(self):
+        with self.a.use():
+            q = {
+                "question": "Which database?",
+                "header": "DB",
+                "multiSelect": False,
+                "options": [{"label": "Postgres", "description": ""}, {"label": "SQLite", "description": ""}],
+            }
+            event = {"session_id": "s1", "cwd": str(self.a.home), "tool_input": {"questions": [q]}}
+            r = self.run_hook(agent.hook_ask, event, {"answers": {"Which database?": "SQLite"}})
+            self.assertEqual(r["request"]["questions"][0]["question"], "Which database?")
+            out = r["out"]["hookSpecificOutput"]
+            self.assertEqual(out["permissionDecision"], "allow")
+            self.assertEqual(out["updatedInput"]["answers"], {"Which database?": "SQLite"})
+            self.assertEqual(out["updatedInput"]["questions"], [q])
+            self.assertEqual(list(agent.inbox_dir().iterdir()), [])
+
+    def test_a_permission_is_denied_from_the_phone(self):
+        with self.a.use():
+            event = {"tool_name": "Bash", "tool_input": {"command": "rm -rf build", "description": "clean"}}
+            r = self.run_hook(agent.hook_permission, event, {"behavior": "deny", "message": "not now"})
+            self.assertEqual(r["request"]["detail"], "rm -rf build")
+            decision = r["out"]["hookSpecificOutput"]["decision"]
+            self.assertEqual(decision, {"behavior": "deny", "message": "not now", "interrupt": False})
+
+    def test_no_phone_means_the_terminal_asks(self):
+        with self.a.use():
+            event = {"tool_name": "Bash", "tool_input": {"command": "ls"}}
+            self.assertIsNone(agent.hook_permission(self.a.cfg(), event))
+            self.assertFalse(agent.inbox_dir().exists())
+
+    def test_relay_off_never_asks_the_phone(self):
+        with self.a.use():
+            agent.state_dir().mkdir(parents=True)
+            agent.heartbeat_path().touch()
+            self.assertFalse(agent.relay_active(self.a.cfg(relay="off")))
+            self.assertTrue(agent.relay_active(self.a.cfg(relay="always")))
+
+    def test_the_phone_going_away_releases_the_hook(self):
+        with self.a.use():
+            agent.state_dir().mkdir(parents=True)
+            agent.heartbeat_path().touch()
+            os.utime(agent.heartbeat_path(), (time.time() - 30, time.time() - 30))
+            with mock.patch.object(agent, "PHONE_FRESH", 30.5):
+                start = time.time()
+                out = agent.hook_permission(self.a.cfg(), {"tool_name": "Bash", "tool_input": {"command": "ls"}})
+            self.assertIsNone(out)
+            self.assertLess(time.time() - start, 3)
+
+    def test_sudo_password_comes_from_the_phone(self):
+        with self.a.use():
+
+            def ask(cfg, _event):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = agent.cmd_askpass(cfg, "[sudo] password:")
+                return code, buf.getvalue()
+
+            cfg_root = self.a.cfg(root=True)
+            r = self.run_hook(lambda _c, e: ask(cfg_root, e), {}, {"password": "hunter2"})
+            self.assertEqual(r["request"]["kind"], "sudo")
+            self.assertNotIn("password", r["request"])
+            self.assertEqual(r["out"], (0, "hunter2\n"))
+
+    def test_root_off_refuses_askpass(self):
+        with self.a.use():
+            self.assertEqual(agent.cmd_askpass(self.a.cfg(root=False), "pw"), 1)
+
+    def test_answers_only_go_to_open_questions(self):
+        with self.a.use():
+            self.assertFalse(agent.cmd_inbox_answer("../../etc", {})["ok"])
+            self.assertFalse(agent.cmd_inbox_answer("abcdef123456", {})["ok"])
+
+    def test_inbox_wait_hands_notices_over_once(self):
+        with self.a.use():
+            agent.notice(self.a.cfg(), "Claude finished", "done")
+            first = agent.cmd_inbox_wait(0)
+            self.assertEqual([n["title"] for n in first["notices"]], ["Claude finished"])
+            self.assertEqual(agent.cmd_inbox_wait(0)["notices"], [])
+            self.assertTrue(agent.phone_watching())
+
+
+class HubInitTest(Base):
+    def test_hub_init_makes_a_bare_repo_and_a_git_only_key(self):
+        with self.a.use():
+            key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEx multiplex"
+            res = agent.cmd_hub_init("~/mem.git", key)
+            self.assertTrue(res["ok"], res)
+            self.assertTrue((self.a.home / "mem.git" / "HEAD").exists())
+            auth = (self.a.home / ".ssh" / "authorized_keys").read_text()
+            self.assertIn("git-shell", auth)
+            self.assertIn("restrict", auth)
+            agent.cmd_hub_init("~/mem.git", key)
+            self.assertEqual((self.a.home / ".ssh" / "authorized_keys").read_text(), auth)
+            self.assertFalse(agent.cmd_hub_init("~/mem.git", "not a key\nssh-rsa x")["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
