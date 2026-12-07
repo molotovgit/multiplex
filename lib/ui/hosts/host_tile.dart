@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_scope.dart';
 import '../../app/theme.dart';
+import '../../companion/companion_scope.dart';
 import '../../data/models.dart';
 import '../../data/vault_store.dart';
 import '../common/widgets.dart';
+import '../companion/companion_screen.dart';
 import '../files/files_screen.dart';
 import '../tunnels/tunnels_screen.dart';
 import 'host_connector.dart';
@@ -112,6 +114,7 @@ class HostTile extends StatelessWidget {
           1 => _openFiles(context),
           2 => _open(context, TunnelsScreen(host: host)),
           8 => ServerStatusScreen.open(context, host),
+          10 => CompanionScreen.open(context, host),
           9 => AppScope.store(context).saveHost(host.copyWith(favourite: !host.favourite)),
           3 => _open(context, HostEditorScreen(host: host)),
           4 => _duplicate(context),
@@ -147,6 +150,11 @@ class HostTile extends StatelessWidget {
             value: 8,
             child: ListTile(leading: Icon(Icons.monitor_heart_outlined), title: Text('Server status')),
           ),
+          if (CompanionScope.maybeOf(context) != null)
+            const PopupMenuItem(
+              value: 10,
+              child: ListTile(leading: Icon(Icons.hub_outlined), title: Text('Companion')),
+            ),
           const PopupMenuDivider(),
           PopupMenuItem(
             value: 9,
