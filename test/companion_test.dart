@@ -157,6 +157,20 @@ void main() {
       expect(() => agent.answer('../../x', CompanionRequest.password('p')), throwsA(isA<AgentError>()));
     });
 
+    test('the sync key and clipboard travel as private files too', () async {
+      final pc = FakeComputer((_) => ok({'ok': true}));
+      final written = <String, String>{};
+      final agent = CompanionAgent(pc.run, writeSecret: (path, text) async => written[path] = text);
+      await agent.storeKey('-----BEGIN KEY-----');
+      await agent.setClipboard('token 123');
+      expect(written, {
+        '.config/multiplex/hub_key': '-----BEGIN KEY-----\n',
+        '.local/state/multiplex/inbox/clipboard.in': 'token 123',
+      });
+      expect(pc.commands.join('\n'), isNot(contains('BEGIN KEY')));
+      expect(pc.commands.last, endsWith("desktop 'clipboard-set' '@file'"));
+    });
+
     test('errors from the agent become AgentError', () async {
       final pc = FakeComputer((_) => ok({'ok': false, 'error': 'push rejected'}));
       expect(() => CompanionAgent(pc.run).sync(), throwsA(isA<AgentError>()));

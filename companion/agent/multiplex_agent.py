@@ -1125,7 +1125,16 @@ def cmd_desktop(action: str, value: str | None) -> dict:
         proc = run_desktop(["wl-paste", "--no-newline"])
         return {"ok": proc.returncode == 0, "text": proc.stdout[:200000]}
     if action == "clipboard-set":
-        return done(run_desktop(["wl-copy"], stdin=sys.stdin.read()))
+        if value == "@file":
+            src = inbox_dir() / "clipboard.in"
+            try:
+                text = src.read_text()
+            finally:
+                with contextlib.suppress(OSError):
+                    src.unlink()
+        else:
+            text = sys.stdin.read()
+        return done(run_desktop(["wl-copy"], stdin=text))
     if action == "screenshot":
         path = state_dir() / "screenshot.png"
         path.parent.mkdir(parents=True, exist_ok=True)

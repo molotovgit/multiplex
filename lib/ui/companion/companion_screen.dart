@@ -297,7 +297,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
                 if (mounted) Toast.show(context, 'The phone clipboard is empty');
                 return;
               }
-              await _desktop('clipboard-set', null, clip, 'Sent to the computer clipboard');
+              await _do('Sending…', () => _agent.setClipboard(clip), done: 'Sent to the computer clipboard');
             },
           ),
           _Action(

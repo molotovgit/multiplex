@@ -182,11 +182,29 @@ class CompanionAgent {
 
   /// Saves the private sync key on the computer, readable only by the user.
   Future<void> storeKey(String privatePem) async {
+    final pem = privatePem.endsWith('\n') ? privatePem : '$privatePem\n';
+    final write = writeSecret;
     final dir = r'"$HOME/.config/multiplex"';
     final result = await _run(
-      'umask 077 && mkdir -p $dir && ${_base64Pipe(privatePem.endsWith('\n') ? privatePem : '$privatePem\n')} > "$keyPath"',
+      write != null
+          ? 'umask 077 && mkdir -p $dir && chmod 700 $dir'
+          : 'umask 077 && mkdir -p $dir && ${_base64Pipe(pem)} > "$keyPath"',
     );
     if (result.exitCode != null && result.exitCode != 0) throw AgentError(result.stderr.trim());
+    if (write != null) await write('.config/multiplex/hub_key', pem);
+  }
+
+  /// Puts [text] on the computer's clipboard. It may be private, so with a
+  /// [writeSecret] it goes as a file rather than on the command line.
+  Future<void> setClipboard(String text) async {
+    final write = writeSecret;
+    if (write == null) {
+      await desktop('clipboard-set', null, text);
+      return;
+    }
+    await _run('umask 077 && mkdir -p "\$HOME/$inbox"');
+    await write('$inbox/clipboard.in', text);
+    await desktop('clipboard-set', '@file');
   }
 
   /// Writes the agent's settings and Claude's hooks, and syncs once.
