@@ -48,6 +48,9 @@ class CompanionService extends ChangeNotifier {
   /// Watchers per live session id.
   final _watchers = <String, _Watcher>{};
   final _pending = <String, List<CompanionRequest>>{};
+
+  /// Watchers started for live sessions, which end with them.
+  final _fromSessions = <String>{};
   bool _disposed = false;
 
   CompanionSettings get settings => _store.companion;
@@ -74,11 +77,13 @@ class CompanionService extends ChangeNotifier {
       for (final s in _sessions.sessions)
         if (settings.relay != RelayMode.off && settings.isMachine(s.host.id)) s.id: s,
     };
-    for (final id in _watchers.keys.toList()) {
-      if (!wanted.containsKey(id)) unwatch(id);
+    for (final id in _fromSessions.difference(wanted.keys.toSet())) {
+      unwatch(id);
     }
     for (final entry in wanted.entries) {
-      if (!_watchers.containsKey(entry.key)) watch(entry.key, entry.value.host.id, agentFor(entry.value));
+      if (_watchers.containsKey(entry.key)) continue;
+      _fromSessions.add(entry.key);
+      watch(entry.key, entry.value.host.id, agentFor(entry.value));
     }
   }
 
@@ -90,6 +95,7 @@ class CompanionService extends ChangeNotifier {
   }
 
   void unwatch(String key) {
+    _fromSessions.remove(key);
     final watcher = _watchers.remove(key);
     if (watcher == null) return;
     watcher.stopped = true;
