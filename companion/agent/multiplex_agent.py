@@ -868,6 +868,7 @@ def cmd_inbox_wait(timeout: float, known: frozenset[str] = frozenset()) -> dict:
     ids the phone already shows), or after `timeout` seconds."""
     deadline = time.time() + timeout
     heartbeat_path().parent.mkdir(parents=True, exist_ok=True)
+    drop_orphan_answers()
     while True:
         heartbeat_path().touch()
         items = inbox_items()
@@ -879,6 +880,19 @@ def cmd_inbox_wait(timeout: float, known: frozenset[str] = frozenset()) -> dict:
                     (inbox_dir() / f"{n['id']}.json").unlink()
             return {"requests": requests, "notices": notices, "now": int(time.time())}
         time.sleep(0.25)
+
+
+def drop_orphan_answers(older_than: float = 60) -> None:
+    """Answers whose question is gone (Claude stopped waiting) hold nothing
+    anyone will read, and may hold a password: delete them."""
+    if not inbox_dir().is_dir():
+        return
+    cutoff = time.time() - older_than
+    for p in inbox_dir().glob("*.answer*"):
+        req = inbox_dir() / (p.name.split(".", 1)[0] + ".json")
+        with contextlib.suppress(OSError):
+            if not req.exists() and p.stat().st_mtime < cutoff:
+                p.unlink()
 
 
 def cmd_inbox_answer(req_id: str, answer: dict) -> dict:

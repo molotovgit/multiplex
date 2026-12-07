@@ -345,6 +345,19 @@ class RelayTest(Base):
             self.assertEqual(agent.cmd_inbox_wait(0)["notices"], [])
             self.assertTrue(agent.phone_watching())
 
+    def test_orphan_answers_are_deleted(self):
+        with self.a.use():
+            agent.inbox_dir().mkdir(parents=True)
+            stale = agent.inbox_dir() / "abc123.answer"
+            stale.write_text('{"password": "x"}')
+            old = time.time() - 120
+            os.utime(stale, (old, old))
+            fresh = agent.inbox_dir() / "def456.answer"
+            fresh.write_text("{}")
+            agent.cmd_inbox_wait(0)
+            self.assertFalse(stale.exists())
+            self.assertTrue(fresh.exists())
+
     def test_inbox_wait_holds_while_nothing_changed(self):
         with self.a.use():
             req = agent.new_request(self.a.cfg(), "permission", tool="Bash")

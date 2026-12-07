@@ -145,6 +145,18 @@ void main() {
       expect(pc.commands.single, endsWith("inbox answer 'abc123def456'"));
     });
 
+    test('passwords are written as a private file, never on a command line', () async {
+      final pc = FakeComputer((_) => ok({'ok': true}));
+      final written = <String, String>{};
+      final agent = CompanionAgent(pc.run, writeSecret: (path, text) async => written[path] = text);
+      await agent.answer('abc123def456', CompanionRequest.password('hunter2'));
+      expect(pc.commands, isEmpty);
+      expect(written, {'.local/state/multiplex/inbox/abc123def456.answer': '{"password":"hunter2"}'});
+      await agent.answer('abc123def456', CompanionRequest.allow());
+      expect(pc.commands.single, contains('inbox answer'));
+      expect(() => agent.answer('../../x', CompanionRequest.password('p')), throwsA(isA<AgentError>()));
+    });
+
     test('errors from the agent become AgentError', () async {
       final pc = FakeComputer((_) => ok({'ok': false, 'error': 'push rejected'}));
       expect(() => CompanionAgent(pc.run).sync(), throwsA(isA<AgentError>()));

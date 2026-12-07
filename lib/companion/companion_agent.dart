@@ -8,6 +8,11 @@ import 'companion_settings.dart';
 /// Runs one command on the computer and returns what it printed.
 typedef RemoteRun = Future<ExecOutput> Function(String command);
 
+/// Writes [text] to [path] (relative to the home folder) on the computer,
+/// readable only by the user, appearing all at once. Used for secrets, which
+/// must not travel on a command line other users could see.
+typedef SecretWriter = Future<void> Function(String path, String text);
+
 /// The agent answered with an error, or could not be reached.
 class AgentError implements Exception {
   const AgentError(this.message);
@@ -94,12 +99,19 @@ DateTime? _time(Object? seconds) =>
 /// What the phone asks the computer's agent to do, over the SSH connection
 /// that is already open. Every call is one command whose answer is JSON.
 class CompanionAgent {
-  CompanionAgent(this._run, {this.script});
+  CompanionAgent(this._run, {this.script, this.writeSecret});
 
   final RemoteRun _run;
 
   /// The agent program, needed only by [install].
   final String? script;
+
+  /// Writes password answers as a file; without it they go through the
+  /// agent's command line.
+  final SecretWriter? writeSecret;
+
+  /// The inbox, relative to the home folder.
+  static const inbox = '.local/state/multiplex/inbox';
 
   /// Where the agent lives on the computer.
   static const home = r'"$HOME/.local/share/multiplex"';
@@ -220,8 +232,15 @@ class CompanionAgent {
   }
 
   /// Sends the phone's answer to a waiting question.
-  Future<void> answer(String requestId, Map<String, dynamic> answer) =>
-      _call('inbox answer ${quote(requestId)}', input: jsonEncode(answer));
+  Future<void> answer(String requestId, Map<String, dynamic> answer) async {
+    final write = writeSecret;
+    if (write != null && answer.containsKey('password')) {
+      if (!RegExp(r'^[0-9a-f]{6,32}$').hasMatch(requestId)) throw const AgentError('bad id');
+      await write('$inbox/$requestId.answer', jsonEncode(answer));
+      return;
+    }
+    await _call('inbox answer ${quote(requestId)}', input: jsonEncode(answer));
+  }
 
   Future<List<ClaudeSession>> sessions({int limit = 40}) async {
     final json = await _call('sessions list --limit $limit');

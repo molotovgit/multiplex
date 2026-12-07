@@ -63,8 +63,17 @@ class CompanionService extends ChangeNotifier {
   Set<String> get watching => {for (final w in _watchers.values) w.hostId};
 
   /// The agent on a live session's computer.
-  CompanionAgent agentFor(LiveSession session) =>
-      CompanionAgent((command) => session.ssh.exec(command: command, maxBytes: _maxBytes));
+  CompanionAgent agentFor(LiveSession session) => CompanionAgent(
+    (command) => session.ssh.exec(command: command, maxBytes: _maxBytes),
+    writeSecret: (path, text) async {
+      final files = await session.ssh.openFiles();
+      final full = '${await files.home()}/$path';
+      final part = '$full.part';
+      await files.writeText(path: part, text: text);
+      await files.setPermissions(path: part, mode: 384); // 0600
+      await files.rename(from: part, to: full);
+    },
+  );
 
   Future<CompanionAgent> _installableAgent(LiveSession session) async => CompanionAgent(
     (command) => session.ssh.exec(command: command, maxBytes: _maxBytes),
