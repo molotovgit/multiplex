@@ -13,3 +13,13 @@ the SSH connection it already has.
 | Omarchy | `desktop info/themes/theme-set/lock/clipboard-get/clipboard-set/screenshot/volume/mute/play-pause/next/previous/notify/open/agent`. |
 
 Test: `python3 -m unittest discover -s companion/agent`
+
+## How it is checked
+
+| What | Where |
+|---|---|
+| Agent: sync, merges, deletions, relay, sudo, sessions, hub key | `python3 -m unittest discover -s companion/agent` |
+| App side: settings, client, service, screens | `flutter test test/companion_test.dart test/companion_ui_test.dart` |
+| The app's commands against the real agent in a shell | `flutter test test/companion_e2e_test.dart` |
+| Three computers (VPS hub, laptop, desktop) as separate sshd instances: git-only key, memory both ways, resuming a session elsewhere, sync off | `flutter test test/companion_machines_test.dart` (needs `/usr/bin/sshd`) |
+| Screens for the design file, drawn by the real widgets | `flutter test tool/design_shots/companion_shots_test.dart --dart-define=SHOTS_DIR=<folder>` |
