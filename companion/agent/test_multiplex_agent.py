@@ -388,5 +388,30 @@ class HubInitTest(Base):
             self.assertFalse(agent.cmd_hub_init("~/mem.git", "not a key\nssh-rsa x")["ok"])
 
 
+class HostKeyTest(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"HOME": self.home.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.home.cleanup()
+
+    def test_github_is_pinned_to_its_published_keys(self):
+        cfg = {"remote": "git@github.com:me/memory.git", "key": "/k"}
+        for _ in range(2):
+            ssh = agent.git_env(cfg)["GIT_SSH_COMMAND"]
+        self.assertIn("StrictHostKeyChecking=yes", ssh)
+        lines = (agent.config_path().parent / "known_hosts").read_text().splitlines()
+        self.assertEqual(lines, [f"github.com {k}" for k in agent.GITHUB_HOST_KEYS])
+
+    def test_a_server_is_trusted_on_first_contact(self):
+        ssh = agent.git_env({"remote": "me@vps.example:~/multiplex-memory.git", "key": "/k"})["GIT_SSH_COMMAND"]
+        self.assertIn("StrictHostKeyChecking=accept-new", ssh)
+        self.assertFalse((agent.config_path().parent / "known_hosts").exists())
+        self.assertFalse(agent.is_github("git@github.com.evil.example:me/x.git"))
+
+
 if __name__ == "__main__":
     unittest.main()

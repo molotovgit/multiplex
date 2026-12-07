@@ -248,17 +248,50 @@ class SyncError(Exception):
     pass
 
 
+# GitHub's published host keys (api.github.com/meta), so even the first
+# connection to GitHub cannot be intercepted.
+GITHUB_HOST_KEYS = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+    "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9"
+    "nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=",
+    "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlO"
+    "hGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6"
+    "JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTD"
+    "kzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnz"
+    "tnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj"
+    "0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=",
+)
+
+
+def is_github(remote: str) -> bool:
+    return re.match(r"^(ssh://)?git@github\.com[:/]", remote) is not None
+
+
+def hub_known_hosts(cfg: dict) -> tuple[Path, str]:
+    """The companion's own known_hosts and how strictly ssh checks it: GitHub
+    is pinned to its published keys, a server is trusted on first contact."""
+    known = config_path().parent / "known_hosts"
+    if not is_github(cfg.get("remote", "")):
+        return known, "accept-new"
+    have = set(known.read_text().splitlines()) if known.exists() else set()
+    missing = [line for line in (f"github.com {k}" for k in GITHUB_HOST_KEYS) if line not in have]
+    if missing:
+        known.parent.mkdir(parents=True, exist_ok=True)
+        with known.open("a") as f:
+            f.write("".join(line + "\n" for line in missing))
+    return known, "yes"
+
+
 def git_env(cfg: dict) -> dict:
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
     key = cfg.get("key")
     if key:
-        # The hub's host key is remembered in the companion's own file, not
-        # in the user's ~/.ssh/known_hosts.
-        known = config_path().parent / "known_hosts"
+        # Host keys live in the companion's own file, not ~/.ssh/known_hosts.
+        known, checking = hub_known_hosts(cfg)
         env["GIT_SSH_COMMAND"] = (
             f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o BatchMode=yes "
-            f"-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile={shlex.quote(str(known))} "
+            f"-o StrictHostKeyChecking={checking} -o UserKnownHostsFile={shlex.quote(str(known))} "
             "-o ConnectTimeout=15"
         )
     return env
