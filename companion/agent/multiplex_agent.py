@@ -862,25 +862,22 @@ def inbox_items() -> list[dict]:
     return items
 
 
-def cmd_inbox_wait(timeout: float) -> dict:
-    """Long poll for the phone: marks the phone as watching and returns as soon
-    as there is something for it (or after `timeout` seconds)."""
+def cmd_inbox_wait(timeout: float, known: frozenset[str] = frozenset()) -> dict:
+    """Long poll for the phone. Marks the phone as watching, and returns as
+    soon as there is a notice or the open requests differ from `known` (the
+    ids the phone already shows), or after `timeout` seconds."""
     deadline = time.time() + timeout
+    heartbeat_path().parent.mkdir(parents=True, exist_ok=True)
     while True:
-        heartbeat_path().parent.mkdir(parents=True, exist_ok=True)
         heartbeat_path().touch()
         items = inbox_items()
-        if items or time.time() >= deadline:
-            notices = [i for i in items if i.get("kind") == "notice"]
+        notices = [i for i in items if i.get("kind") == "notice"]
+        requests = [i for i in items if i.get("kind") != "notice"]
+        if notices or {r["id"] for r in requests} != known or time.time() >= deadline:
             for n in notices:
                 with contextlib.suppress(OSError):
                     (inbox_dir() / f"{n['id']}.json").unlink()
-            # Never send a password prompt's secrets back: requests carry none.
-            return {
-                "requests": [i for i in items if i.get("kind") != "notice"],
-                "notices": notices,
-                "now": int(time.time()),
-            }
+            return {"requests": requests, "notices": notices, "now": int(time.time())}
         time.sleep(0.25)
 
 
@@ -1296,6 +1293,7 @@ def main(argv: list[str] | None = None) -> int:
     isub = i.add_subparsers(dest="inbox_cmd", required=True)
     iw = isub.add_parser("wait")
     iw.add_argument("--timeout", type=float, default=25)
+    iw.add_argument("--known", default="", help="comma-separated ids the phone already has")
     ia = isub.add_parser("answer")
     ia.add_argument("id")
     isub.add_parser("list")
@@ -1338,7 +1336,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_askpass(cfg, args.prompt)
     elif args.cmd == "inbox":
         if args.inbox_cmd == "wait":
-            out(cmd_inbox_wait(max(0.0, min(args.timeout, 55))))
+            known = frozenset(filter(None, args.known.split(",")))
+            out(cmd_inbox_wait(max(0.0, min(args.timeout, 55)), known))
         elif args.inbox_cmd == "answer":
             try:
                 answer = json.loads(sys.stdin.read() or "{}")

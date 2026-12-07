@@ -345,6 +345,16 @@ class RelayTest(Base):
             self.assertEqual(agent.cmd_inbox_wait(0)["notices"], [])
             self.assertTrue(agent.phone_watching())
 
+    def test_inbox_wait_holds_while_nothing_changed(self):
+        with self.a.use():
+            req = agent.new_request(self.a.cfg(), "permission", tool="Bash")
+            start = time.time()
+            self.assertEqual(len(agent.cmd_inbox_wait(5)["requests"]), 1)
+            self.assertLess(time.time() - start, 1)
+            start = time.time()
+            agent.cmd_inbox_wait(0.6, frozenset({req["id"]}))
+            self.assertGreaterEqual(time.time() - start, 0.5)
+
 
 class HubInitTest(Base):
     def test_hub_init_makes_a_bare_repo_and_a_git_only_key(self):
