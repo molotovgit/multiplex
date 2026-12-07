@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../app/theme_spec.dart';
+import '../companion/companion_settings.dart';
 import '../src/rust/api/ssh_types.dart';
 import 'app_settings.dart';
 import 'command_history.dart';
@@ -48,6 +49,7 @@ class VaultStore extends ChangeNotifier {
   List<KnownHost> get knownHosts => List.unmodifiable(_doc.knownHosts);
   List<ForwardRule> get forwards => List.unmodifiable(_doc.forwards);
   AppSettings get settings => _doc.settings;
+  CompanionSettings get companion => _doc.companion;
   List<ThemeSpec> get customThemes => List.unmodifiable(_doc.customThemes);
   List<OtpAccount> get otpAccounts => List.unmodifiable(_doc.otpAccounts);
 
@@ -87,6 +89,7 @@ class VaultStore extends ChangeNotifier {
     _doc.forwards.removeWhere((f) => f.hostId == id);
     _doc.syncPairs.removeWhere((p) => p.hostId == id);
     _doc.commandHistory.clear(id);
+    _doc.companion = _doc.companion.withoutHost(id);
     _replaceWhere(_doc.hosts, (h) => h.jumpHostId == id, (h) => h.copyWith(jumpHostId: () => null));
     _replaceWhere(_doc.otpAccounts, (a) => a.hostId == id, (a) => a.copyWith(hostId: () => null));
     _changed();
@@ -229,6 +232,11 @@ class VaultStore extends ChangeNotifier {
   /// Forgets all commands of a host.
   void clearCommands(String hostId) {
     _doc.commandHistory.clear(hostId);
+    _changed();
+  }
+
+  void updateCompanion(CompanionSettings companion) {
+    _doc.companion = companion;
     _changed();
   }
 

@@ -1,0 +1,168 @@
+/// One choice Claude offers in a question.
+class QuestionOption {
+  const QuestionOption(this.label, this.description);
+
+  final String label;
+  final String description;
+}
+
+/// One of the questions in Claude's AskUserQuestion.
+class ClaudeQuestion {
+  const ClaudeQuestion({
+    required this.question,
+    required this.header,
+    required this.options,
+    required this.multiSelect,
+  });
+
+  final String question;
+  final String header;
+  final List<QuestionOption> options;
+  final bool multiSelect;
+
+  factory ClaudeQuestion.fromJson(Map<String, dynamic> j) => ClaudeQuestion(
+    question: j['question'] as String? ?? '',
+    header: j['header'] as String? ?? '',
+    multiSelect: j['multiSelect'] == true,
+    options: [
+      for (final o in (j['options'] as List? ?? const []))
+        if (o is Map) QuestionOption(o['label'] as String? ?? '', o['description'] as String? ?? ''),
+    ],
+  );
+}
+
+/// What a request from a computer wants.
+enum RequestKind { question, permission, sudo }
+
+/// Something Claude, or sudo, is waiting on the phone for.
+class CompanionRequest {
+  const CompanionRequest({
+    required this.id,
+    required this.kind,
+    required this.machine,
+    required this.created,
+    this.hostId = '',
+    this.cwd = '',
+    this.questions = const [],
+    this.tool = '',
+    this.detail = '',
+    this.description = '',
+  });
+
+  final String id;
+  final RequestKind kind;
+
+  /// The computer's name, as the agent knows it.
+  final String machine;
+
+  /// The saved host it came from; set by the app, not the computer.
+  final String hostId;
+  final DateTime created;
+  final String cwd;
+
+  /// For [RequestKind.question].
+  final List<ClaudeQuestion> questions;
+
+  /// For [RequestKind.permission]: the tool, and what it would do. For
+  /// [RequestKind.sudo]: the command run as root.
+  final String tool;
+  final String detail;
+  final String description;
+
+  /// The same request, marked as coming from the saved host [id].
+  CompanionRequest withHost(String id) => CompanionRequest(
+    id: this.id,
+    kind: kind,
+    machine: machine,
+    hostId: id,
+    created: created,
+    cwd: cwd,
+    questions: questions,
+    tool: tool,
+    detail: detail,
+    description: description,
+  );
+
+  /// The title on the phone.
+  String get title => switch (kind) {
+    RequestKind.question =>
+      questions.length == 1 ? questions.first.question : 'Claude has ${questions.length} questions',
+    RequestKind.permission => 'Allow $tool?',
+    RequestKind.sudo => 'Run as root?',
+  };
+
+  static CompanionRequest? fromJson(Map<String, dynamic> j) {
+    final kind = switch (j['kind']) {
+      'question' => RequestKind.question,
+      'permission' => RequestKind.permission,
+      'sudo' => RequestKind.sudo,
+      _ => null,
+    };
+    final id = j['id'];
+    if (kind == null || id is! String || id.isEmpty) return null;
+    final created = j['created'];
+    return CompanionRequest(
+      id: id,
+      kind: kind,
+      machine: j['machine'] as String? ?? '',
+      created: created is num ? DateTime.fromMillisecondsSinceEpoch(created.toInt() * 1000) : DateTime.now(),
+      cwd: j['cwd'] as String? ?? '',
+      questions: [
+        for (final q in (j['questions'] as List? ?? const []))
+          if (q is Map) ClaudeQuestion.fromJson(q.cast<String, dynamic>()),
+      ],
+      tool: j['tool'] as String? ?? '',
+      detail: (kind == RequestKind.sudo ? j['command'] : j['detail']) as String? ?? '',
+      description: j['description'] as String? ?? '',
+    );
+  }
+
+  /// The answer to a question: each question's text to the chosen labels
+  /// or typed text.
+  static Map<String, dynamic> answers(Map<String, String> byQuestion) => {'answers': byQuestion};
+
+  static Map<String, dynamic> allow() => {'behavior': 'allow'};
+
+  static Map<String, dynamic> deny([String message = '']) => {
+    'behavior': 'deny',
+    if (message.trim().isNotEmpty) 'message': message.trim(),
+  };
+
+  /// Hands the question back to the terminal.
+  static Map<String, dynamic> skip() => {'skip': true};
+
+  static Map<String, dynamic> password(String password) => {'password': password};
+}
+
+/// A heads-up from a computer, such as "Claude finished".
+class CompanionNotice {
+  const CompanionNotice({required this.title, required this.body, required this.machine});
+
+  final String title;
+  final String body;
+  final String machine;
+}
+
+/// One answer of `inbox wait`.
+class InboxBatch {
+  const InboxBatch(this.requests, this.notices);
+
+  final List<CompanionRequest> requests;
+  final List<CompanionNotice> notices;
+
+  factory InboxBatch.fromJson(Map<String, dynamic> j) => InboxBatch(
+    [
+      for (final r in (j['requests'] as List? ?? const []))
+        if (r is Map) ?CompanionRequest.fromJson(r.cast<String, dynamic>()),
+    ],
+    [
+      for (final n in (j['notices'] as List? ?? const []))
+        if (n is Map)
+          CompanionNotice(
+            title: n['title'] as String? ?? '',
+            body: n['body'] as String? ?? '',
+            machine: n['machine'] as String? ?? '',
+          ),
+    ],
+  );
+}

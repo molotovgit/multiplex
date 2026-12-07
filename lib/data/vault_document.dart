@@ -1,4 +1,5 @@
 import '../app/theme_spec.dart';
+import '../companion/companion_settings.dart';
 import 'app_settings.dart';
 import 'command_history.dart';
 import 'models.dart';
@@ -20,6 +21,7 @@ class VaultDocument {
     CommandHistory? commandHistory,
     List<OtpAccount>? otpAccounts,
     List<SyncPair>? syncPairs,
+    this.companion = const CompanionSettings(),
   })  // Always keep our own growable copies, so constant lists passed in
       // (such as the starter snippets) can still be edited later.
       : hosts = List.of(hosts ?? const []),
@@ -55,6 +57,9 @@ class VaultDocument {
   /// Phone and server folders kept in step, per host.
   final List<SyncPair> syncPairs;
 
+  /// Claude memory sync, the question relay and the companion computers.
+  CompanionSettings companion;
+
   /// A few handy commands so the snippets list is not empty on day one.
   factory VaultDocument.starter() => VaultDocument(snippets: const [
         Snippet(id: 'starter-disk', name: 'Disk usage', command: 'df -h'),
@@ -76,6 +81,7 @@ class VaultDocument {
         'commandHistory': commandHistory.toJson(),
         'otpAccounts': otpAccounts.map((e) => e.toJson()).toList(),
         'syncPairs': syncPairs.map((e) => e.toJson()).toList(),
+        'companion': companion.toJson(),
       };
 
   factory VaultDocument.fromJson(Map<String, dynamic> j) => VaultDocument(
@@ -90,6 +96,9 @@ class VaultDocument {
         commandHistory: CommandHistory.fromJson(j['commandHistory']),
         otpAccounts: Json.list(j, 'otpAccounts').map(OtpAccount.fromJson).toList(),
         syncPairs: Json.list(j, 'syncPairs').map(SyncPair.fromJson).toList(),
+        companion: j['companion'] is Map
+            ? CompanionSettings.fromJson((j['companion'] as Map).cast<String, dynamic>())
+            : const CompanionSettings(),
       );
 
   /// Adds everything from [other], replacing items with the same id (or,

@@ -1,0 +1,244 @@
+import 'dart:convert';
+import 'dart:io' show gzip;
+
+import '../src/rust/api/ssh_types.dart';
+import 'companion_requests.dart';
+import 'companion_settings.dart';
+
+/// Runs one command on the computer and returns what it printed.
+typedef RemoteRun = Future<ExecOutput> Function(String command);
+
+/// The agent answered with an error, or could not be reached.
+class AgentError implements Exception {
+  const AgentError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// What `multiplex-agent status` reports about a computer.
+class AgentStatus {
+  const AgentStatus({
+    required this.version,
+    required this.machine,
+    required this.hooks,
+    required this.claude,
+    required this.omarchy,
+    required this.lastSync,
+    required this.lastError,
+    required this.pending,
+  });
+
+  final String version;
+  final String machine;
+
+  /// Claude Code's hooks are in place.
+  final bool hooks;
+
+  /// Claude Code is installed.
+  final bool claude;
+  final bool omarchy;
+  final DateTime? lastSync;
+  final String lastError;
+  final int pending;
+
+  factory AgentStatus.fromJson(Map<String, dynamic> j) => AgentStatus(
+    version: j['version'] as String? ?? '',
+    machine: j['machine'] as String? ?? '',
+    hooks: j['hooks'] == true,
+    claude: j['claude'] == true,
+    omarchy: j['omarchy'] == true,
+    lastSync: _time(j['last_sync']),
+    lastError: j['last_error'] as String? ?? '',
+    pending: (j['pending'] as num?)?.toInt() ?? 0,
+  );
+}
+
+/// A Claude session, on this or another computer, that can be continued.
+class ClaudeSession {
+  const ClaudeSession({
+    required this.id,
+    required this.machine,
+    required this.cwd,
+    required this.title,
+    required this.branch,
+    required this.updated,
+  });
+
+  final String id;
+
+  /// The computer it last ran on.
+  final String machine;
+
+  /// Its folder, with the home folder written "~".
+  final String cwd;
+  final String title;
+  final String branch;
+  final DateTime? updated;
+
+  factory ClaudeSession.fromJson(Map<String, dynamic> j) => ClaudeSession(
+    id: j['id'] as String? ?? '',
+    machine: j['machine'] as String? ?? '',
+    cwd: j['cwd'] as String? ?? '',
+    title: j['title'] as String? ?? '',
+    branch: j['branch'] as String? ?? '',
+    updated: _time(j['updated']),
+  );
+}
+
+DateTime? _time(Object? seconds) =>
+    seconds is num && seconds > 0 ? DateTime.fromMillisecondsSinceEpoch(seconds.toInt() * 1000) : null;
+
+/// What the phone asks the computer's agent to do, over the SSH connection
+/// that is already open. Every call is one command whose answer is JSON.
+class CompanionAgent {
+  CompanionAgent(this._run, {this.script});
+
+  final RemoteRun _run;
+
+  /// The agent program, needed only by [install].
+  final String? script;
+
+  /// Where the agent lives on the computer.
+  static const home = r'"$HOME/.local/share/multiplex"';
+  static const program = r'"$HOME/.local/share/multiplex/multiplex-agent"';
+
+  /// The asset the app carries the agent in.
+  static const asset = 'companion/agent/multiplex_agent.py';
+
+  /// The sync key's place on each computer.
+  static const keyPath = r'$HOME/.config/multiplex/hub_key';
+
+  /// Single-quotes [text] for a POSIX shell.
+  static String quote(String text) => "'${text.replaceAll("'", r"'\''")}'";
+
+  /// [text] as a shell word that decodes back to it, for anything that
+  /// would be awkward to quote (JSON, passwords, keys).
+  static String _base64Pipe(String text) => 'printf %s ${base64.encode(utf8.encode(text))} | base64 -d';
+
+  Future<Map<String, dynamic>> _call(String args, {String? input, bool allowFailure = false}) async {
+    final command = input == null ? '$program $args' : '${_base64Pipe(input)} | $program $args';
+    final ExecOutput result;
+    try {
+      result = await _run(command);
+    } catch (e) {
+      throw AgentError('$e');
+    }
+    final line = result.stdout.trim().split('\n').lastWhere((l) => l.startsWith('{'), orElse: () => '');
+    if (line.isEmpty) {
+      final why = result.stderr.trim();
+      if (result.exitCode == 127 || why.contains('No such file')) {
+        throw const AgentError('The companion is not installed on this computer.');
+      }
+      throw AgentError(why.isEmpty ? 'The companion did not answer.' : why);
+    }
+    final Map<String, dynamic> json;
+    try {
+      json = (jsonDecode(line) as Map).cast<String, dynamic>();
+    } on FormatException {
+      throw const AgentError('The companion answered with something unreadable.');
+    }
+    if (!allowFailure && json['ok'] == false) throw AgentError(json['error'] as String? ?? 'Failed');
+    return json;
+  }
+
+  /// Copies the agent to the computer (compressed, in one command) and
+  /// checks it runs. Needs Python 3 there.
+  Future<String> install() async {
+    final script = this.script;
+    if (script == null) throw StateError('No agent script to install');
+    final payload = base64.encode(gzip.encode(utf8.encode(script)));
+    final tmp = '$home/.multiplex-agent.new';
+    final command = [
+      'command -v python3 >/dev/null || { echo "Python 3 is needed on this computer" >&2; exit 3; }',
+      'mkdir -p $home',
+      'printf %s $payload | base64 -d | gzip -dc > $tmp',
+      'chmod 755 $tmp',
+      'mv -f $tmp $program',
+      '$program version',
+    ].join(' && ');
+    final result = await _run(command);
+    if (result.exitCode != 0 && result.exitCode != null) {
+      final why = result.stderr.trim();
+      throw AgentError(why.isEmpty ? 'Installing the companion failed (exit ${result.exitCode})' : why);
+    }
+    final version = (jsonDecode(result.stdout.trim().split('\n').last) as Map)['version'];
+    return '$version';
+  }
+
+  /// Saves the private sync key on the computer, readable only by the user.
+  Future<void> storeKey(String privatePem) async {
+    final dir = r'"$HOME/.config/multiplex"';
+    final result = await _run(
+      'umask 077 && mkdir -p $dir && ${_base64Pipe(privatePem.endsWith('\n') ? privatePem : '$privatePem\n')} > "$keyPath"',
+    );
+    if (result.exitCode != null && result.exitCode != 0) throw AgentError(result.stderr.trim());
+  }
+
+  /// Writes the agent's settings and Claude's hooks, and syncs once.
+  Future<Map<String, dynamic>> setup({
+    required String machine,
+    required CompanionSettings settings,
+    required String? remote,
+    required bool hasKey,
+    required bool root,
+  }) {
+    final args = [
+      'setup',
+      '--machine ${quote(machine)}',
+      '--remote ${quote(remote ?? '')}',
+      '--key ${hasKey ? '"$keyPath"' : "''"}',
+      '--sync ${settings.memorySync && remote != null ? 'on' : 'off'}',
+      '--sessions ${settings.syncSessions ? 'on' : 'off'}',
+      '--relay ${settings.relay.name}',
+      '--root ${root ? 'on' : 'off'}',
+    ];
+    return _call(args.join(' '), allowFailure: true);
+  }
+
+  /// Takes Claude's hooks out again; memory stays where it is.
+  Future<void> uninstall() => _call('uninstall');
+
+  Future<AgentStatus> status() async => AgentStatus.fromJson(await _call('status'));
+
+  /// Brings in other computers' memory and shares this one's.
+  Future<Map<String, dynamic>> sync() => _call('sync');
+
+  /// Prepares the hub on the server that keeps it, letting [publicKey] in
+  /// for git only.
+  Future<void> hubInit(String path, String publicKey) =>
+      _call('hub-init --path ${quote(path)} --pubkey ${quote(publicKey)}');
+
+  /// Waits up to [timeout] for Claude's questions to differ from [known]
+  /// (the ids already shown), or for a notice. While the phone keeps calling
+  /// this, the computer sends questions here.
+  Future<InboxBatch> waitInbox({Set<String> known = const {}, Duration timeout = const Duration(seconds: 25)}) async {
+    final ids = known.isEmpty ? '' : ' --known ${quote(known.join(','))}';
+    return InboxBatch.fromJson(await _call('inbox wait --timeout ${timeout.inSeconds}$ids'));
+  }
+
+  /// Sends the phone's answer to a waiting question.
+  Future<void> answer(String requestId, Map<String, dynamic> answer) =>
+      _call('inbox answer ${quote(requestId)}', input: jsonEncode(answer));
+
+  Future<List<ClaudeSession>> sessions({int limit = 40}) async {
+    final json = await _call('sessions list --limit $limit');
+    return [
+      for (final s in (json['sessions'] as List? ?? const []))
+        if (s is Map) ClaudeSession.fromJson(s.cast<String, dynamic>()),
+    ];
+  }
+
+  /// Gets a session ready on this computer; returns the command that
+  /// continues it.
+  Future<String> prepareSession(String id) async {
+    final json = await _call('sessions prepare ${quote(id)}');
+    return json['command'] as String;
+  }
+
+  /// One Omarchy desktop action; see the agent's `desktop` command.
+  Future<Map<String, dynamic>> desktop(String action, [String? value, String? input]) =>
+      _call('desktop ${quote(action)}${value == null ? '' : ' ${quote(value)}'}', input: input);
+}

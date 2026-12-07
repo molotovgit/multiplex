@@ -74,6 +74,8 @@ flutter:
 
   # The font licences, shown on the Open-source licences page.
   assets:
+    # The companion agent, installed on computers over SSH.
+    - companion/agent/multiplex_agent.py
     - assets/fonts/jetbrains-mono-nerd/OFL.txt
     - assets/fonts/ibm-plex-mono/OFL.txt
 
