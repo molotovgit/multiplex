@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
 
 import '../../app/app_scope.dart';
 import '../../app/lock_gate.dart';
@@ -23,7 +24,7 @@ class InboxSheet extends StatefulWidget {
 
   /// Opens the sheet; with app lock on, only after the owner unlocks.
   static Future<void> open(BuildContext context, {DeviceUnlock unlock = const DeviceUnlock()}) async {
-    if (AppScope.store(context).settings.appLock && !await _confirm(unlock, 'Answer Claude')) return;
+    if (AppScope.store(context).settings.appLock && !await _confirm(context, unlock, 'Answer Claude')) return;
     if (!context.mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -33,10 +34,20 @@ class InboxSheet extends StatefulWidget {
     );
   }
 
-  static Future<bool> _confirm(DeviceUnlock unlock, String reason) async {
+  /// The owner's fingerprint (or screen lock). A check that cannot run says
+  /// why, so a tap never just does nothing; cancelling stays quiet.
+  static Future<bool> _confirm(BuildContext context, DeviceUnlock unlock, String reason) async {
     try {
       return await unlock.confirmTo(reason);
-    } catch (_) {
+    } on LocalAuthException catch (e) {
+      final cancelled =
+          e.code == LocalAuthExceptionCode.userCanceled || e.code == LocalAuthExceptionCode.systemCanceled;
+      if (!cancelled && context.mounted) {
+        Toast.show(context, 'Fingerprint check failed: ${e.description ?? e.code.name}');
+      }
+      return false;
+    } catch (e) {
+      if (context.mounted) Toast.show(context, 'Fingerprint check failed: $e');
       return false;
     }
   }
@@ -136,7 +147,7 @@ class _RequestCardState extends State<RequestCard> {
   };
 
   Future<void> _send(Map<String, dynamic> answer, {String? confirm}) async {
-    if (confirm != null && !await InboxSheet._confirm(widget.unlock, confirm)) return;
+    if (confirm != null && !await InboxSheet._confirm(context, widget.unlock, confirm)) return;
     setState(() => _sending = true);
     try {
       await widget.companion.answer(_request, answer);
@@ -156,7 +167,8 @@ class _RequestCardState extends State<RequestCard> {
       if (asked == null || asked.password.isEmpty) return;
       (password, remember) = (asked.password, asked.remember);
     }
-    if (!await InboxSheet._confirm(widget.unlock, 'Run as root on ${_request.machine}')) return;
+    if (!mounted) return;
+    if (!await InboxSheet._confirm(context, widget.unlock, 'Run as root on ${_request.machine}')) return;
     if (remember) widget.companion.saveRootPassword(_request.hostId, password);
     await _send(CompanionRequest.password(password));
   }
