@@ -60,6 +60,7 @@ class MainActivity : FlutterFragmentActivity() {
         PdfChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         StorageChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         UpdateChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
+        PairChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         CompanionNotices.register(flutterEngine.dartExecutor.binaryMessenger, this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SCREEN_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
