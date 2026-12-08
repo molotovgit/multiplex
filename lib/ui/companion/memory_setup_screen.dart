@@ -13,6 +13,7 @@ import '../../data/vault_store.dart';
 import '../../src/rust/api/keys.dart' show KeyKind;
 import '../common/widgets.dart';
 import '../hosts/host_connector.dart';
+import '../hosts/host_editor_screen.dart';
 import '../keys/key_tools.dart';
 import '../settings/settings_widgets.dart';
 import 'github_sign_in_dialog.dart';
@@ -53,7 +54,18 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
   String? _error;
 
   /// The hub was prepared (server) or the key shown (GitHub).
-  bool _keyShown = false;
+  /// The backup is ready to save: the key was shown, or it was set up
+  /// before and nothing has changed since.
+  late bool _keyShown = switch (_draft.hub) {
+    MemoryHub.github => _draft.repository.isNotEmpty && _draft.syncKeyId != null,
+    MemoryHub.vps => _draft.hubHostId != null && _draft.hubPath.isNotEmpty,
+    MemoryHub.none => false,
+  };
+
+  /// Editing where the memory goes asks to confirm it again.
+  void _changed(String _) {
+    if (_keyShown) setState(() => _keyShown = false);
+  }
 
   /// The repository was made and given the key by signing in to GitHub.
   bool _keyAdded = false;
@@ -202,22 +214,6 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
             if (_error != null) ...[const SizedBox(height: 12), NoticeBox(tone: NoticeTone.error, text: _error!)],
             if (_busy) ...[const SizedBox(height: 12), const BusyNote('Working…')],
             const SizedBox(height: 24),
-            Text('Sync', style: text.titleSmall),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Keep memory in step'),
-              subtitle: const Text('Pull when the AI starts, share after each reply'),
-              value: _draft.memorySync,
-              onChanged: (on) => setState(() => _draft = _draft.copyWith(memorySync: on)),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Carry sessions too'),
-              subtitle: const Text('Continue an AI session on another computer'),
-              value: _draft.syncSessions,
-              onChanged: _draft.memorySync ? (on) => setState(() => _draft = _draft.copyWith(syncSessions: on)) : null,
-            ),
-            const SizedBox(height: 16),
             FilledButton(onPressed: _busy || !_keyShown ? null : _finish, child: const Text('Done')),
           ],
         ),
@@ -254,6 +250,7 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
         enabled: !_busy,
         autocorrect: false,
         decoration: const InputDecoration(labelText: 'Repository', hintText: 'owner/claude-memory'),
+        onChanged: _changed,
         onSubmitted: (_) => _continueGitHub(),
       ),
       const SizedBox(height: 12),
@@ -299,7 +296,15 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
   List<Widget> _serverStep() {
     final hosts = _store.hosts;
     if (hosts.isEmpty) {
-      return const [HelpText('Add your server on the Hosts tab first, then come back here.')];
+      return [
+        const HelpText('Add the server that will keep the memory first.'),
+        const SizedBox(height: 12),
+        FilledButton.tonalIcon(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const HostEditorScreen())),
+          icon: const Icon(Icons.dns_outlined),
+          label: const Text('Add an SSH server'),
+        ),
+      ];
     }
     return [
       const HelpText(
@@ -324,6 +329,7 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
         enabled: !_busy,
         autocorrect: false,
         decoration: const InputDecoration(labelText: 'Folder on the server'),
+        onChanged: _changed,
       ),
       const SizedBox(height: 12),
       if (_keyShown)

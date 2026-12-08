@@ -143,6 +143,19 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('the AI tab lists a paired computer before its AI is set up', (tester) async {
+    await open(tester, hasCompanion: false);
+    HomeShell.showAi(tester.element(find.byType(HomeShell)));
+    await tester.pumpAndSettle();
+    final ai = find.byType(AiHomeScreen);
+    final row = find.descendant(of: ai, matching: find.text('AI not set up'));
+    await tester.scrollUntilVisible(row, 120, scrollable: find.descendant(of: ai, matching: find.byType(Scrollable)).first);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.byType(ComputerScreen), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('the Agents shortcut goes the same way', (tester) async {
     await open(tester, hasCompanion: false);
     incoming.push(const GoAction('c', 'agents'));

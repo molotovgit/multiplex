@@ -40,13 +40,16 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
     final companion = CompanionScope.maybeOf(context);
     final store = AppScope.watch(context);
     if (companion == null) {
-      return const Scaffold(body: Center(child: HelpText('The companion is not running.')));
+      return const Scaffold(body: Center(child: HelpText('AI is not available on this device.')));
     }
     final settings = store.companion;
+    // Every computer, AI set up or not, as on Home: the ones without it
+    // say so and open their page to set it up.
     final computers = [
       for (final h in store.hosts)
-        if (settings.isMachine(h.id)) h,
+        if (h.computer || settings.isMachine(h.id)) h,
     ];
+    final withAi = computers.where((h) => settings.isMachine(h.id)).length;
     final backedUp = settings.hub != MemoryHub.none;
     return Scaffold(
       appBar: AppBar(title: const Text('AI')),
@@ -57,10 +60,10 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 96),
             children: [
-              if (!backedUp || computers.isEmpty) _GetStarted(backedUp: backedUp, computers: computers.length),
+              if (!backedUp || computers.isEmpty) _GetStarted(backedUp: backedUp, computers: withAi),
               if (companion.pending.isNotEmpty) _Waiting(count: companion.pending.length),
               _MemorySection(settings: settings, companion: companion),
-              _ComputersSection(computers: computers, watching: companion.watching, statuses: companion.statuses),
+              _ComputersSection(computers: computers, aiOn: settings.isMachine, watching: companion.watching, statuses: companion.statuses),
               _PhoneSection(settings: settings, companion: companion),
             ],
           ),
@@ -120,7 +123,7 @@ class _GetStarted extends StatelessWidget {
                 done: computers > 0,
                 title: 'Add a computer',
                 subtitle: 'Scan its QR code; it shares the memory and asks this phone',
-                onTap: backedUp ? () => _ComputersSection.pick(context) : null,
+                onTap: () => _ComputersSection.pick(context),
               ),
             ],
           ),
@@ -205,7 +208,7 @@ class _MemorySection extends StatelessWidget {
         SwitchListTile(
           secondary: const Icon(Icons.sync),
           title: const Text('Sync memory'),
-          subtitle: const Text('Every companion computer shares the same memory'),
+          subtitle: const Text('Every computer with AI shares the same memory'),
           value: settings.memorySync,
           onChanged: (on) => _save(context, companion, settings.copyWith(memorySync: on)),
         ),
@@ -239,7 +242,7 @@ class _MemorySection extends StatelessWidget {
   Future<void> _syncAll(BuildContext context) async {
     final count = companion.connectedAgents.length;
     if (count == 0) {
-      Toast.show(context, 'No companion computer is connected');
+      Toast.show(context, 'No computer with AI is connected');
       return;
     }
     Toast.show(context, 'Syncing $count computer${count == 1 ? '' : 's'}…');
@@ -258,9 +261,12 @@ class _MemorySection extends StatelessWidget {
 
 /// The computers that share the memory; each opens its page.
 class _ComputersSection extends StatelessWidget {
-  const _ComputersSection({required this.computers, required this.watching, this.statuses = const {}});
+  const _ComputersSection({required this.computers, required this.aiOn, required this.watching, this.statuses = const {}});
 
   final List<Host> computers;
+
+  /// Whether the AI is set up on a computer, by host id.
+  final bool Function(String hostId) aiOn;
   final Set<String> watching;
 
   /// What each computer last reported, by host id.
@@ -272,7 +278,7 @@ class _ComputersSection extends StatelessWidget {
     final store = AppScope.store(context);
     final saved = [
       for (final h in store.hosts)
-        if (!store.companion.isMachine(h.id)) h,
+        if (!store.companion.isMachine(h.id) && !h.computer) h,
     ];
     final choice = await showModalBottomSheet<Object>(
       context: context,
@@ -317,7 +323,10 @@ class _ComputersSection extends StatelessWidget {
           title: Text(h.title),
           subtitle: Text(
             [
-              watching.contains(h.id) ? 'Connected · asks this phone' : 'Not connected',
+              if (!aiOn(h.id))
+                'AI not set up'
+              else
+                watching.contains(h.id) ? 'Connected · asks this phone' : 'Not connected',
               if (statuses[h.id]?.lastSync case final t?) 'synced ${ago(t)}',
             ].join(' · '),
           ),

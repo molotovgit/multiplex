@@ -42,7 +42,6 @@ import 'package:multiplex/ui/companion/shared_memory_screen.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
 import 'package:multiplex/ui/keys/key_creator_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
-import 'package:multiplex/ui/settings/settings_screen.dart';
 
 const _out = String.fromEnvironment('SHOTS_DIR', defaultValue: 'build/design_shots');
 
@@ -561,16 +560,6 @@ void main() {
     );
   });
 
-  testWidgets('settings · AI memory', (tester) async {
-    store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
-    await shot(
-      tester,
-      'c10-settings-ai-memory',
-      const SettingsScreen(),
-      act: () => tester.scrollUntilVisible(find.text('Memory, computers and answers'), 200),
-    );
-  });
-
   testWidgets('AI tab · first steps', (tester) async {
     store.updateCompanion(const CompanionSettings());
     await shot(tester, 'c14-ai-tab-first-steps', const AiHomeScreen());
@@ -618,6 +607,10 @@ void main() {
   testWidgets('shared memory', (tester) async {
     companion.watch('s', 'h1', CompanionAgent(_omarchy));
     await shot(tester, 'c20-shared-memory', const SharedMemoryScreen());
+  });
+
+  testWidgets('home · add', (tester) async {
+    await shot(tester, 'c26-home-add', const HostsScreen(), act: () => tester.tap(find.widgetWithText(FloatingActionButton, 'Add')));
   });
 
   testWidgets('pair a computer', (tester) async {

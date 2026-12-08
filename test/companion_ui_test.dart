@@ -18,7 +18,7 @@ import 'package:multiplex/data/models.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
 import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/ai_home_screen.dart';
-import 'package:multiplex/ui/companion/companion_settings_section.dart';
+import 'package:multiplex/ui/hosts/host_editor_screen.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
 import 'package:multiplex/ui/companion/memory_setup_screen.dart';
@@ -145,8 +145,6 @@ void main() {
       expect(keys.made, 1);
       expect(store.keys.single.name, 'AI memory sync');
 
-      await tester.tap(find.text('Carry sessions too'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
       final saved = store.companion;
@@ -154,7 +152,6 @@ void main() {
       expect(saved.hub, MemoryHub.github);
       expect(saved.repository, 'me/claude-memory');
       expect(saved.syncKeyId, store.keys.single.id);
-      expect(saved.syncSessions, isFalse);
       expect(saved.remoteUrl(null), 'git@github.com:me/claude-memory.git');
     });
 
@@ -191,7 +188,20 @@ void main() {
       await show(tester, MemorySetupScreen(keys: _Keys()));
       await tester.tap(find.text('Your server'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Add your server on the Hosts tab'), findsOneWidget);
+      await tester.tap(find.text('Add an SSH server'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HostEditorScreen), findsOneWidget);
+    });
+
+    testWidgets('a backup set up before can be closed with Done at once', (tester) async {
+      store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'me/claude-memory', syncKeyId: () => 'k'));
+      await show(tester, MemorySetupScreen(keys: _Keys()));
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Done')).onPressed, isNotNull);
+      await tester.enterText(find.byType(TextField).first, 'me/other');
+      await tester.pump();
+      expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Done')).onPressed, isNull);
+      // Let the store's delayed save run.
+      await tester.pump(const Duration(seconds: 1));
     });
   });
 
@@ -466,18 +476,6 @@ void main() {
       await tester.tap(find.text('When the computer is locked'));
       await tester.pumpAndSettle();
       expect(store.companion.relay, RelayMode.locked);
-    });
-
-    testWidgets('Settings only points to the AI tab', (tester) async {
-      await show(
-        tester,
-        Scaffold(
-          body: ListView(children: [CompanionSettingsSection(settings: store.companion)]),
-        ),
-      );
-      expect(find.text('Memory, computers and answers'), findsOneWidget);
-      expect(find.textContaining('Memory backup not set up'), findsOneWidget);
-      expect(find.text('Sync memory'), findsNothing);
     });
   });
 }
