@@ -108,6 +108,10 @@ class _GitHubSignInDialogState extends State<GitHubSignInDialog> {
               label: const Text('Copy code and open GitHub'),
               onPressed: () => _copyAndOpen(code),
             ),
+            const SizedBox(height: 8),
+            // A keyboard's clipboard suggestion types only the first letter
+            // into GitHub's boxes (seen with Samsung's); a real paste fills all.
+            const HelpText('On GitHub, hold the first box and choose Paste, or type the code.'),
             const SizedBox(height: 16),
           ],
           if (error != null)
