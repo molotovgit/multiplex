@@ -55,7 +55,7 @@ class _HostsScreenState extends State<HostsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Home'),
-        actions: [IconButton(tooltip: 'Pair a computer', icon: const Icon(Icons.qr_code_scanner), onPressed: () => PairScreen.openThenCompanion(context))],
+        actions: [IconButton(tooltip: 'Pair a computer', icon: const Icon(Icons.qr_code_scanner), onPressed: () => PairScreen.openThenComputer(context))],
       ),
       floatingActionButton: FloatingActionButton.extended(onPressed: () => _openEditor(), icon: const Icon(Icons.add), label: const Text('New host')),
       body: ListenableBuilder(
@@ -64,7 +64,7 @@ class _HostsScreenState extends State<HostsScreen> {
           final hosts = store.hosts;
           if (hosts.isEmpty && _query.isEmpty) {
             return _FirstRun(
-              onPair: () => PairScreen.openThenCompanion(context),
+              onPair: () => PairScreen.openThenComputer(context),
               onAdd: () => _openEditor(),
               searchField: _SearchField(controller: _search, onChanged: _onQuery),
             );

@@ -11,7 +11,7 @@ import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
-import 'package:multiplex/ui/companion/companion_screen.dart';
+import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/memory_history_screen.dart';
 
 import 'security/fakes.dart';

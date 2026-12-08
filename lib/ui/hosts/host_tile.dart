@@ -6,7 +6,7 @@ import '../../companion/companion_scope.dart';
 import '../../data/models.dart';
 import '../../data/vault_store.dart';
 import '../common/widgets.dart';
-import '../companion/companion_screen.dart';
+import '../computers/computer_screen.dart';
 import '../files/files_screen.dart';
 import '../tunnels/tunnels_screen.dart';
 import 'host_connector.dart';
@@ -114,7 +114,7 @@ class HostTile extends StatelessWidget {
           1 => _openFiles(context),
           2 => _open(context, TunnelsScreen(host: host)),
           8 => ServerStatusScreen.open(context, host),
-          11 => CompanionScreen.open(context, host),
+          11 => ComputerScreen.open(context, host),
           10 => HostConnector.openDesktop(context, host),
           9 => AppScope.store(context).saveHost(host.copyWith(favourite: !host.favourite)),
           3 => _open(context, HostEditorScreen(host: host)),
@@ -158,7 +158,7 @@ class HostTile extends StatelessWidget {
           if (CompanionScope.maybeOf(context) != null)
             const PopupMenuItem(
               value: 11,
-              child: ListTile(leading: Icon(Icons.hub_outlined), title: Text('Companion')),
+              child: ListTile(leading: Icon(Icons.smart_toy_outlined), title: Text('AI on this server')),
             ),
           const PopupMenuDivider(),
           PopupMenuItem(

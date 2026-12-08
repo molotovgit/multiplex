@@ -8,7 +8,6 @@ import '../../companion/companion_settings.dart';
 import '../../data/models.dart';
 import '../common/widgets.dart';
 import '../settings/settings_widgets.dart';
-import 'companion_screen.dart';
 import 'inbox_sheet.dart';
 import 'memory_setup_screen.dart';
 import '../computers/computer_screen.dart';
@@ -257,8 +256,7 @@ class _MemorySection extends StatelessWidget {
   }
 }
 
-/// The computers that share the memory; each opens its own page with
-/// Continue work, memory history, root by fingerprint and desktop actions.
+/// The computers that share the memory; each opens its page.
 class _ComputersSection extends StatelessWidget {
   const _ComputersSection({required this.computers, required this.watching, this.statuses = const {}});
 
@@ -268,8 +266,8 @@ class _ComputersSection extends StatelessWidget {
   /// What each computer last reported, by host id.
   final Map<String, AgentStatus> statuses;
 
-  /// Adds a computer: by its QR code, or from the saved hosts, then sets
-  /// it up as a companion.
+  /// Adds a computer: by its QR code, or from the saved servers, then
+  /// opens its page to set up the AI there.
   static Future<void> pick(BuildContext context) async {
     final store = AppScope.store(context);
     final saved = [
@@ -289,7 +287,7 @@ class _ComputersSection extends StatelessWidget {
               subtitle: const Text('Run one line on the computer; nothing to type here'),
               onTap: () => Navigator.pop(context, _scan),
             ),
-            if (saved.isNotEmpty) const SectionHeader('Or a saved host'),
+            if (saved.isNotEmpty) const SectionHeader('Or a saved server'),
             for (final h in saved)
               ListTile(
                 leading: const Icon(Icons.computer_outlined),
@@ -302,8 +300,8 @@ class _ComputersSection extends StatelessWidget {
       ),
     );
     if (!context.mounted) return;
-    if (identical(choice, _scan)) return PairScreen.openThenCompanion(context);
-    if (choice is Host) await CompanionScreen.open(context, choice);
+    if (identical(choice, _scan)) return PairScreen.openThenComputer(context);
+    if (choice is Host) await ComputerScreen.open(context, choice);
   }
 
   static const _scan = Object();
@@ -319,18 +317,12 @@ class _ComputersSection extends StatelessWidget {
           title: Text(h.title),
           subtitle: Text(
             [
-              watching.contains(h.id) ? 'Connected · asks this phone' : 'Companion · not connected',
+              watching.contains(h.id) ? 'Connected · asks this phone' : 'Not connected',
               if (statuses[h.id]?.lastSync case final t?) 'synced ${ago(t)}',
             ].join(' · '),
           ),
-          trailing: h.computer
-              ? IconButton(
-                  tooltip: 'Desktop, files and more',
-                  icon: const Icon(Icons.desktop_windows_outlined),
-                  onPressed: () => ComputerScreen.open(context, h),
-                )
-              : const Icon(Icons.chevron_right),
-          onTap: () => CompanionScreen.open(context, h),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => ComputerScreen.open(context, h),
         ),
       ListTile(
         leading: const Icon(Icons.add),

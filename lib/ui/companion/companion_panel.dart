@@ -7,70 +7,15 @@ import '../../companion/companion_agent.dart';
 import '../../companion/companion_scope.dart';
 import '../../companion/live_sessions.dart';
 import '../../data/models.dart';
-import '../../sessions/session_manager.dart';
 import '../common/widgets.dart';
-import '../computers/computer_screen.dart';
-import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
-import 'continue_work_screen.dart';
 import 'live_sessions_screen.dart';
 import 'memory_history_screen.dart';
 import 'root_password_dialog.dart';
 
-/// The Omarchy companion for one computer: connects, then shows
-/// [CompanionPanel]. The connection stays open, so Claude's questions keep
-/// coming to the phone.
-class CompanionScreen extends StatefulWidget {
-  const CompanionScreen({super.key, required this.host});
-
-  final Host host;
-
-  static Future<void> open(BuildContext context, Host host) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CompanionScreen(host: host)));
-
-  @override
-  State<CompanionScreen> createState() => _CompanionScreenState();
-}
-
-class _CompanionScreenState extends State<CompanionScreen> {
-  LiveSession? _session;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
-  }
-
-  Future<void> _connect() async {
-    final session = await HostConnector.connect(context, widget.host);
-    if (!mounted) return;
-    if (session == null) {
-      Navigator.of(context).pop();
-      return;
-    }
-    setState(() => _session = session);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final session = _session;
-    final companion = CompanionScope.maybeOf(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.host.title)),
-      body: session == null || companion == null
-          ? const Center(child: CircularProgressIndicator())
-          : CompanionPanel(
-              host: widget.host,
-              agent: companion.agentFor(session),
-              enroll: () => companion.enroll(session),
-              remove: () => companion.remove(session),
-              continueWork: (agent) => ContinueWorkScreen.open(context, session, agent),
-            ),
-    );
-  }
-}
-
-/// What the companion offers on one computer, given its [agent].
+/// The AI on one computer, given its [agent]: set up, memory, the AI
+/// tools, running AIs and root. A section of the computer's page, laid out
+/// as a column for that page's scroll view.
 class CompanionPanel extends StatefulWidget {
   const CompanionPanel({
     super.key,
@@ -181,7 +126,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
       _error = 'Set up, but the first sync failed: ${result['error']}';
     }
     await _refresh();
-  }, done: 'This computer is a companion');
+  }, done: 'AI is set up on this computer');
 
   Future<void> _rootPassword() async {
     final companion = CompanionScope.read(context);
@@ -204,19 +149,14 @@ class _CompanionPanelState extends State<CompanionPanel> {
     final status = _status;
     final companion = AppScope.watch(context).companion;
     final rootSaved = companion.rootPasswords.containsKey(widget.host.id);
-    return RefreshIndicator(
-      onRefresh: _refresh,
-      child: ContentWidth(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 32),
-          children: [
+    final children = <Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Row(
                 children: [
-                  Icon(Icons.hub_outlined, color: colors.accent),
+                  Icon(Icons.smart_toy_outlined, color: colors.accent),
                   const SizedBox(width: 12),
-                  Expanded(child: Text(_enrolled ? 'Companion is on' : 'Not a companion yet', style: text.titleMedium)),
+                  Expanded(child: Text(_enrolled ? 'AI is set up here' : 'AI is not set up here', style: text.titleMedium)),
                   FilledButton.tonal(
                     onPressed: _busy != null ? null : _setUp,
                     child: Text(_enrolled ? 'Update' : 'Set up'),
@@ -240,7 +180,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
               ),
             ),
             if (_enrolled && status != null) ...[
-              const SectionHeader('AI memory'),
+              const SectionHeader('Memory'),
               ListTile(
                 leading: const Icon(Icons.sync),
                 title: Text(companion.memorySync ? status.syncLabel() : 'Sync is off'),
@@ -280,42 +220,28 @@ class _CompanionPanelState extends State<CompanionPanel> {
               ),
               ..._aiTools(colors),
             ],
-            // A computer with the full Multiplex program has its own page for
-            // the desktop (the panel there does what the section below does).
-            if (widget.host.computer) ...[
-              const SectionHeader('Desktop'),
-              ListTile(
-                leading: const Icon(Icons.desktop_windows_outlined),
-                title: const Text('Desktop, files and more'),
-                subtitle: const Text('The screen, panel, touchpad, sharing and what the phone lends it'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => ComputerScreen.open(context, widget.host),
-              ),
-            ] else if (_enrolled && (status?.omarchy ?? false))
-              ..._omarchy(colors),
-            if (_enrolled) ...[
-              const SectionHeader('This computer'),
+            // Without the full Multiplex program there is no panel on the
+            // computer's page: the helper's own desktop controls stand in.
+            if (!widget.host.computer && _enrolled && (status?.omarchy ?? false)) ..._omarchy(colors),
+            if (_enrolled)
               ListTile(
                 leading: Icon(Icons.link_off, color: colors.danger),
-                title: Text('Stop being a companion', style: TextStyle(color: colors.danger)),
-                subtitle: const Text('Removes the hooks; memory stays in the hub'),
+                title: Text('Turn AI off here', style: TextStyle(color: colors.danger)),
+                subtitle: const Text('Removes the hooks; memory stays in the backup'),
                 onTap: _busy != null
                     ? null
                     : () async {
                         final sure = await Confirm.ask(
                           context,
-                          title: 'Stop the companion?',
-                          message: 'The AI on ${widget.host.title} will no longer sync memory or ask this phone.',
-                          action: 'Stop',
+                          title: 'Turn AI off on ${widget.host.title}?',
+                          message: 'The AI there will no longer sync memory or ask this phone.',
+                          action: 'Turn off',
                         );
                         if (sure) await _do('Removing…', widget.remove);
                       },
               ),
-            ],
-          ],
-        ),
-      ),
-    );
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }
 
   /// The AI tools the companion looks after here, whether they start in

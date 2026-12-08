@@ -16,7 +16,7 @@ import 'package:multiplex/data/vault_store.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/ui/companion/ai_home_screen.dart';
-import 'package:multiplex/ui/companion/companion_screen.dart';
+import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
 import 'package:multiplex/ui/companion/shared_memory_screen.dart';
 

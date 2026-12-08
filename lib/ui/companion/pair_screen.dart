@@ -7,8 +7,8 @@ import '../../companion/pairing_code.dart';
 import '../../companion/pairing_flow.dart';
 import '../../data/models.dart';
 import '../common/widgets.dart';
+import '../computers/computer_screen.dart';
 import '../settings/settings_widgets.dart';
-import 'companion_screen.dart';
 
 /// Pair a computer: scan the QR code that `multiplex pair` (the full
 /// program) or `companion/pair.sh` shows on it, or paste its text. Nothing
@@ -16,7 +16,7 @@ import 'companion_screen.dart';
 /// host key and a one-time key.
 ///
 /// Pops with the saved [Host] once paired, so the caller can go straight on
-/// to the companion ([openThenCompanion]).
+/// to the computer's page ([openThenComputer]).
 class PairScreen extends StatefulWidget {
   const PairScreen({super.key, this.flow});
 
@@ -29,10 +29,10 @@ class PairScreen extends StatefulWidget {
   static Future<Host?> open(BuildContext context, {PairingFlow? flow}) =>
       Navigator.of(context).push<Host>(MaterialPageRoute(builder: (_) => PairScreen(flow: flow)));
 
-  /// Pairs, then opens the companion for the new computer.
-  static Future<void> openThenCompanion(BuildContext context) async {
+  /// Pairs, then opens the new computer's page, where its AI is set up.
+  static Future<void> openThenComputer(BuildContext context) async {
     final host = await open(context);
-    if (host != null && context.mounted) await CompanionScreen.open(context, host);
+    if (host != null && context.mounted) await ComputerScreen.open(context, host);
   }
 
   @override

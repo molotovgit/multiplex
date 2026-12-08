@@ -15,7 +15,7 @@ import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/ssh.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/ui/companion/ai_home_screen.dart';
-import 'package:multiplex/ui/companion/companion_screen.dart';
+import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
 import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/home/home_shell.dart';
@@ -117,31 +117,27 @@ void main() {
     sessions.dispose();
   }
 
-  testWidgets("a computer's AI tile opens its AI page, and that page leads back to the desktop", (tester) async {
+  testWidgets("a computer's AI is on its own page, not a page of its own", (tester) async {
     await open(tester, hasCompanion: true);
     await tester.tap(find.text('Desk'));
     await tester.pumpAndSettle();
-    final tile = find.descendant(of: find.byType(ComputerScreen), matching: find.text('AI'));
-    await tester.scrollUntilVisible(tile, 120, scrollable: find.descendant(of: find.byType(ComputerScreen), matching: find.byType(Scrollable)).first);
-    await tester.tap(tile);
-    await tester.pumpAndSettle();
-    expect(find.byType(CompanionScreen), findsOneWidget);
-
-    final back = find.text('Desktop, files and more');
-    await tester.scrollUntilVisible(back, 200, scrollable: find.descendant(of: find.byType(CompanionScreen), matching: find.byType(Scrollable)).first);
-    await tester.tap(back);
-    await tester.pumpAndSettle();
-    expect(find.byType(ComputerScreen).hitTestable(), findsOneWidget);
+    final page = find.byType(ComputerScreen);
+    final ai = find.descendant(of: page, matching: find.byType(CompanionPanel));
+    await tester.scrollUntilVisible(ai, 120, scrollable: find.descendant(of: page, matching: find.byType(Scrollable)).first);
+    expect(find.descendant(of: ai, matching: find.text('AI is set up here')), findsOneWidget);
+    // The desktop is on the same page: nothing to hop back to.
+    expect(find.text('Desktop, files and more'), findsNothing);
+    expect(find.descendant(of: page, matching: find.text('Desktop')), findsOneWidget);
     await close(tester);
   });
 
-  testWidgets("the AI tab's computer row opens its desktop page", (tester) async {
+  testWidgets("the AI tab's computer row opens the computer's page", (tester) async {
     await open(tester, hasCompanion: true);
     HomeShell.showAi(tester.element(find.byType(HomeShell)));
     await tester.pumpAndSettle();
-    final button = find.byTooltip('Desktop, files and more');
-    await tester.scrollUntilVisible(button, 120, scrollable: find.descendant(of: find.byType(AiHomeScreen), matching: find.byType(Scrollable)).first);
-    await tester.tap(button);
+    final row = find.descendant(of: find.byType(AiHomeScreen), matching: find.text('Desk'));
+    await tester.scrollUntilVisible(row, 120, scrollable: find.descendant(of: find.byType(AiHomeScreen), matching: find.byType(Scrollable)).first);
+    await tester.tap(row);
     await tester.pumpAndSettle();
     expect(find.byType(ComputerScreen), findsOneWidget);
     await close(tester);

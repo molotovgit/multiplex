@@ -8,13 +8,13 @@ import '../../sessions/error_text.dart';
 import '../../sessions/tailscale_node.dart';
 import '../../src/rust/api/wake.dart';
 import '../common/widgets.dart';
-import '../companion/companion_screen.dart';
 import '../desktop/desktop_settings.dart';
 import '../hosts/host_connector.dart';
 import '../hosts/host_editor_screen.dart';
 import '../hosts/server_status_screen.dart';
 import '../settings/settings_widgets.dart';
 import '../tunnels/tunnels_screen.dart';
+import 'computer_ai_section.dart';
 import 'computer_card.dart';
 import 'computer_sharing_screen.dart';
 import 'computer_status.dart';
@@ -24,8 +24,9 @@ import 'screen_cast_screen.dart';
 import 'speaker_screen.dart';
 import 'touchpad_screen.dart';
 
-/// Everything one paired computer can do, as a grid of tiles. New
-/// features arrive as one more tile here.
+/// Everything one computer can do, on one page: work on it, its AI,
+/// controlling it, what the phone lends it and the connection. Every way
+/// to a computer (Home, the AI tab, search, pairing) ends here.
 class ComputerScreen extends StatelessWidget {
   const ComputerScreen({super.key, required this.hostId, this.wake});
 
@@ -67,17 +68,18 @@ class ComputerScreen extends StatelessWidget {
   static List<(String, List<ComputerFeature>)> featuresOf(BuildContext context, Host host, {Future<void> Function(String mac, String? home)? wake}) {
     // In groups by what one comes for, not a wall of tiles: work on the
     // computer first, then controlling it, then what the phone lends it,
-    // then the connection itself.
+    // then the connection itself. Without the full Multiplex program (a
+    // server with only the AI helper) controlling and lending do not apply.
+    final full = host.computer;
     return <(String, List<ComputerFeature>)>[
       (
         'Work',
         [
-          ComputerFeature(Icons.smart_toy_outlined, 'AI', 'Memory, answers, running AIs', () => CompanionScreen.open(context, host), primary: true),
-          ComputerFeature(Icons.terminal, 'Terminal', 'A shell on the computer', () => HostConnector.openTerminal(context, host)),
+          ComputerFeature(Icons.terminal, 'Terminal', 'A shell on the computer', () => HostConnector.openTerminal(context, host), primary: true),
           ComputerFeature(Icons.folder_outlined, 'Files', 'Browse, send and fetch', () => ComputerCard.openFiles(context, host)),
         ],
       ),
-      (
+      if (full) (
         'Control',
         [
           ComputerFeature(
@@ -97,7 +99,7 @@ class ComputerScreen extends StatelessWidget {
           ),
         ],
       ),
-      (
+      if (full) (
         'Lend the phone',
         [
           ComputerFeature(Icons.cast, 'Phone screen', 'Show this phone on the computer', () => ScreenCastScreen.show(context, host)),
@@ -198,6 +200,11 @@ class ComputerScreen extends StatelessWidget {
                       delegate: SliverChildListDelegate([for (final t in tiles) _TileCard(tile: t)]),
                     ),
                   ),
+                  if (name == 'Work') ...[
+                    const SliverToBoxAdapter(child: SectionHeader('AI')),
+                    SliverToBoxAdapter(child: ComputerAiSection(host: host)),
+                    const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                  ],
                 ],
                 const SliverToBoxAdapter(child: SizedBox(height: 16)),
               ],

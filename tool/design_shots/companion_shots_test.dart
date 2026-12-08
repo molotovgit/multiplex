@@ -28,7 +28,7 @@ import 'package:multiplex/src/rust/api/keys.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
-import 'package:multiplex/ui/companion/companion_screen.dart';
+import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/github_sign_in_dialog.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
@@ -495,30 +495,34 @@ void main() {
 
   Widget panel() => Scaffold(
     appBar: AppBar(title: const Text('omarchy')),
-    body: CompanionPanel(
-      host: store.host('h1')!,
-      agent: CompanionAgent(_omarchy),
-      enroll: () async => {'ok': true},
-      remove: () async {},
-      continueWork: (_) {},
+    body: ListView(
+      children: [
+        CompanionPanel(
+          host: store.host('h1')!,
+          agent: CompanionAgent(_omarchy),
+          enroll: () async => {'ok': true},
+          remove: () async {},
+          continueWork: (_) {},
+        ),
+      ],
     ),
   );
 
-  testWidgets('companion screen', (tester) async {
+  testWidgets('computer page · AI, connected', (tester) async {
     store.updateCompanion(store.companion.withRootPassword('h1', 'x'));
     await shot(tester, 'c07-companion', panel());
   });
 
-  testWidgets('companion screen · AI tools', (tester) async {
+  testWidgets('computer page · AI · AI tools', (tester) async {
     await shot(
       tester,
       'c07b-companion-ai-tools',
       panel(),
-      act: () => tester.scrollUntilVisible(find.text('Running AIs'), 300),
+      act: () => tester.scrollUntilVisible(find.text('Running AIs'), 300, scrollable: find.byType(Scrollable).first),
     );
   });
 
-  testWidgets('companion screen · not set up', (tester) async {
+  testWidgets('computer page · AI · not set up', (tester) async {
     store.updateCompanion(const CompanionSettings(onboarded: true));
     await shot(tester, 'c08-companion-not-set-up', panel());
   });
@@ -629,11 +633,6 @@ void main() {
     store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
     ask([], status: true);
     await shot(tester, 'c21-ai-tab-computer', const AiHomeScreen(), act: () => tester.scrollUntilVisible(find.text('Add a computer'), 200));
-  });
-
-  testWidgets('companion screen · desktop link', (tester) async {
-    pairedByProgram();
-    await shot(tester, 'c22-companion-desktop-link', panel(), act: () => tester.scrollUntilVisible(find.text('Desktop, files and more'), 300));
   });
 
   testWidgets('computer page', (tester) async {

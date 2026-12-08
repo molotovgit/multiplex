@@ -16,7 +16,7 @@ import 'package:multiplex/src/rust/api/keys.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
-import 'package:multiplex/ui/companion/companion_screen.dart';
+import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_settings_section.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
@@ -72,14 +72,12 @@ class _Computer {
     return Future.value(_out({'ok': true}));
   }
 
-  static ExecOutput _out(Object json) =>
-      ExecOutput(stdout: jsonEncode(json), stderr: '', exitCode: 0, truncated: false);
+  static ExecOutput _out(Object json) => ExecOutput(stdout: jsonEncode(json), stderr: '', exitCode: 0, truncated: false);
 }
 
 /// Counts how often the settings were handed to the computers.
 class _Pushing extends CompanionService {
-  _Pushing(super.store, super.sessions)
-    : super(notify: (_, _) async {}, retryDelay: Duration.zero, pollGap: Duration.zero);
+  _Pushing(super.store, super.sessions) : super(notify: (_, _) async {}, retryDelay: Duration.zero, pollGap: Duration.zero);
 
   int pushed = 0;
 
@@ -98,13 +96,7 @@ void main() {
   setUp(() async {
     store = await VaultStore.open(MemoryBackend());
     sessions = SessionManager(store);
-    companion = CompanionService(
-      store,
-      sessions,
-      notify: (_, _) async {},
-      retryDelay: Duration.zero,
-      pollGap: Duration.zero,
-    );
+    companion = CompanionService(store, sessions, notify: (_, _) async {}, retryDelay: Duration.zero, pollGap: Duration.zero);
   });
 
   tearDown(() => companion.dispose());
@@ -222,14 +214,7 @@ void main() {
         },
       ],
     };
-    final permission = {
-      'id': 'p1aaaa',
-      'kind': 'permission',
-      'machine': 'omarchy',
-      'created': 2,
-      'tool': 'Bash',
-      'detail': 'rm -rf build',
-    };
+    final permission = {'id': 'p1aaaa', 'kind': 'permission', 'machine': 'omarchy', 'created': 2, 'tool': 'Bash', 'detail': 'rm -rf build'};
     final sudo = {'id': 's1aaaa', 'kind': 'sudo', 'machine': 'omarchy', 'created': 3, 'command': 'pacman -Syu'};
 
     Future<_Computer> watch(WidgetTester tester, List<Map<String, dynamic>> requests) async {
@@ -361,26 +346,30 @@ void main() {
       await show(
         tester,
         Scaffold(
-          body: CompanionPanel(
-            host: host,
-            agent: CompanionAgent((c) async => omarchy(c, log)),
-            enroll: () async {
-              enrolled++;
-              store.updateCompanion(store.companion.withMachine('h1'));
-              return {'ok': true};
-            },
-            remove: () async {},
-            continueWork: (_) {},
+          body: ListView(
+            children: [
+              CompanionPanel(
+                host: host,
+                agent: CompanionAgent((c) async => omarchy(c, log)),
+                enroll: () async {
+                  enrolled++;
+                  store.updateCompanion(store.companion.withMachine('h1'));
+                  return {'ok': true};
+                },
+                remove: () async {},
+                continueWork: (_) {},
+              ),
+            ],
           ),
         ),
       );
-      expect(find.text('Not a companion yet'), findsOneWidget);
+      expect(find.text('AI is not set up here'), findsOneWidget);
       expect(find.text('Synced 2 min ago'), findsNothing);
       expect(find.text('Lock'), findsNothing);
       await tester.tap(find.text('Set up'));
       await tester.pumpAndSettle();
       expect(enrolled, 1);
-      expect(find.text('Companion is on'), findsOneWidget);
+      expect(find.text('AI is set up here'), findsOneWidget);
       expect(find.text('Synced 2 min ago'), findsOneWidget);
 
       await tester.tap(find.text('Lock'));
@@ -406,15 +395,19 @@ void main() {
       await show(
         tester,
         Scaffold(
-          body: CompanionPanel(
-            host: host,
-            agent: CompanionAgent((c) async => omarchy(c, [])),
-            enroll: () async {
-              enrolled++;
-              return {'ok': true};
-            },
-            remove: () async {},
-            continueWork: (_) {},
+          body: ListView(
+            children: [
+              CompanionPanel(
+                host: host,
+                agent: CompanionAgent((c) async => omarchy(c, [])),
+                enroll: () async {
+                  enrolled++;
+                  return {'ok': true};
+                },
+                remove: () async {},
+                continueWork: (_) {},
+              ),
+            ],
           ),
         ),
       );
