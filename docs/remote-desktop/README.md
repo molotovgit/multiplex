@@ -205,6 +205,8 @@ On a computer's page, **Scan text** opens the phone's page scanner (Google's: it
 
 AI coding tools on the computer (Claude Code, Codex, …) are handled by the companion's agent, set up from the app's **AI** tab: it keeps their memory in sync between computers, brings their questions and permission requests to the phone, and lets you reach the AIs that are running. Nothing for it is set up by `multiplex setup`.
 
+The same agent answers through this command too: `multiplex ai status`, `multiplex ai sync`, `multiplex ai history`, `multiplex ai live` and the rest of its commands, and `multiplex doctor` says which AI tools it looks after and when their memory last synced.
+
 ## A yes from the phone
 
 ```sh

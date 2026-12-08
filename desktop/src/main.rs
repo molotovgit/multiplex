@@ -8,6 +8,7 @@
 //!   checks it.
 
 mod agent;
+mod ai;
 mod bar;
 mod camera;
 mod desk;
@@ -58,6 +59,7 @@ const HELP: &str = "multiplex: the Omarchy side of Multiplex
   multiplex sms <number> <text>  Send a text message from the phone (it has to allow this computer to)
   multiplex device …          The phone as keyboard and mouse of the device it is connected to: type, keys, move, click, look
   multiplex doctor            Check that everything is ready
+  multiplex ai …              The AI tools' agent (memory sync, questions on the phone): status, sync, history, live, …
 
 The paired phone uses these over SSH:
   multiplex desk state        The desktop's state as one line of JSON
@@ -111,6 +113,7 @@ fn main() {
         ["link", phone] => share::link(phone),
         ["input"] => input::run(false),
         ["input", "--check"] => input::run(true),
+        ["ai", rest @ ..] => ai::run(rest),
         ["--version" | "version"] => {
             println!("multiplex {}", env!("CARGO_PKG_VERSION"));
             Ok(())
