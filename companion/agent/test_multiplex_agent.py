@@ -363,6 +363,66 @@ class RelayTest(Base):
         with self.a.use():
             self.assertEqual(agent.cmd_askpass(self.a.cfg(root=False), "pw"), 1)
 
+    def test_terminal_sudo_uses_the_phone_only_while_it_watches(self):
+        with self.a.use():
+            self.assertEqual(agent.cmd_askpass(self.a.cfg(root=False), "", ready=True), 1)
+            self.assertEqual(agent.cmd_askpass(self.a.cfg(root=True), "", ready=True), 1)
+            agent.state_dir().mkdir(parents=True, exist_ok=True)
+            agent.heartbeat_path().touch()
+            self.assertEqual(agent.cmd_askpass(self.a.cfg(root=True), "", ready=True), 0)
+            self.assertEqual(agent.cmd_askpass(self.a.cfg(root=True, relay="off"), "", ready=True), 1)
+
+    def test_root_adds_sudo_to_bashrc_and_takes_it_out(self):
+        with self.a.use():
+            mine = "# my settings\nalias ll='ls -l'\n"
+            rc = self.a.write(".bashrc", mine)
+            agent.update_shell_rc(True)
+            agent.update_shell_rc(True)
+            text = rc.read_text()
+            self.assertTrue(text.startswith(mine))
+            self.assertEqual(text.count(agent.SHELL_RC_START), 1)
+            self.assertIn(str(agent.base_dir() / "bash_env"), text)
+            agent.update_shell_rc(False)
+            self.assertEqual(rc.read_text(), mine)
+            # Nothing of ours: the file is left exactly as it was.
+            rc.write_text("no newline at the end")
+            agent.update_shell_rc(False)
+            self.assertEqual(rc.read_text(), "no newline at the end")
+
+    def test_uninstall_takes_sudo_out_of_bashrc(self):
+        with self.a.use():
+            rc = self.a.write(".bashrc", "export A=1\n")
+            agent.install_claude_hooks(self.a.cfg(root=True))
+            self.assertIn(agent.SHELL_RC_START, rc.read_text())
+            agent.install_claude_hooks(self.a.cfg(root=False))
+            self.assertEqual(rc.read_text(), "export A=1\n")
+            agent.install_claude_hooks(self.a.cfg(root=True))
+            agent.uninstall_claude_hooks()
+            self.assertEqual(rc.read_text(), "export A=1\n")
+
+    def test_sudo_in_a_shell_without_a_terminal_asks_the_phone(self):
+        with self.a.use():
+            agent.write_root_helpers()
+            bin_dir = self.root / "bin"
+            bin_dir.mkdir()
+            fake = bin_dir / "sudo"
+            fake.write_text('#!/bin/sh\necho "askpass=$SUDO_ASKPASS args=$*"\n')
+            fake.chmod(0o755)
+            env_file = agent.base_dir() / "bash_env"
+            run = lambda cmd: subprocess.run(
+                ["bash", "-c", f". {env_file}; {cmd}"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env={
+                    **{k: v for k, v in os.environ.items() if k not in ("SUDO_ASKPASS", "BASH_ENV")},
+                    "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                },
+            ).stdout.strip()
+            self.assertEqual(run("sudo pacman -Syu"), f"askpass={agent.base_dir() / 'askpass'} args=-A pacman -Syu")
+            # A password piped in with -S is left alone.
+            self.assertEqual(run("sudo -S true"), "askpass= args=-S true")
+
     def test_answers_only_go_to_open_questions(self):
         with self.a.use():
             self.assertFalse(agent.cmd_inbox_answer("../../etc", {})["ok"])

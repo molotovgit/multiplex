@@ -214,7 +214,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
               ListTile(
                 leading: const Icon(Icons.admin_panel_settings_outlined),
                 title: const Text('Root by fingerprint'),
-                subtitle: Text(rootSaved ? 'On: sudo asks this phone' : 'Off: sudo asks in the terminal'),
+                subtitle: Text(rootSaved ? 'On: sudo asks this phone while it is connected' : 'Off: sudo asks in the terminal'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _busy != null ? null : _rootPassword,
               ),

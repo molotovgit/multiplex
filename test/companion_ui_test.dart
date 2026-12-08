@@ -429,7 +429,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(companion.rootPassword('h1'), 'pw');
       expect(enrolled, 1);
-      expect(find.text('On: sudo asks this phone'), findsOneWidget);
+      expect(find.text('On: sudo asks this phone while it is connected'), findsOneWidget);
     });
 
     testWidgets('continue work prepares the session and runs its command', (tester) async {

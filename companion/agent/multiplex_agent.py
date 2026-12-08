@@ -50,7 +50,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -1352,6 +1352,7 @@ def install_claude_hooks(cfg: dict) -> dict:
         del settings["env"]
     write_atomic(path, json.dumps(settings, indent=2) + "\n")
     write_root_helpers()
+    update_shell_rc(bool(cfg.get("root")))
     return {"settings": str(path)}
 
 
@@ -1378,6 +1379,7 @@ def uninstall_claude_hooks() -> dict:
     if "env" in settings and not env:
         del settings["env"]
     write_atomic(path, json.dumps(settings, indent=2) + "\n")
+    update_shell_rc(False)
     return {"removed": removed}
 
 
@@ -1452,18 +1454,52 @@ def codex_notify_installed() -> bool:
 
 
 def write_root_helpers() -> None:
-    """sudo asks the phone for the password when Claude runs it without a
-    terminal: BASH_ENV makes `sudo` mean `sudo -A` in Claude's shell, and the
-    askpass helper asks the phone."""
+    """sudo asks the phone for the password. Without a terminal (an AI's
+    shell, through BASH_ENV) it always asks the phone; in a terminal (your
+    shells, through ~/.bashrc) only while a phone is watching, and otherwise
+    asks you to type the password as usual."""
     agent = shlex.quote(str(agent_path()))
-    askpass = base_dir() / "askpass"
-    write_atomic(askpass, f'#!/bin/sh\nexec {agent} askpass "$@"\n', mode=0o755)
-    bash_env = base_dir() / "bash_env"
+    askpass = shlex.quote(str(base_dir() / "askpass"))
+    write_atomic(base_dir() / "askpass", f'#!/bin/sh\nexec {agent} askpass "$@"\n', mode=0o755)
     write_atomic(
-        bash_env,
-        "# Added by Multiplex: sudo asks the phone when there is no terminal.\n"
-        'sudo() { if [ -t 0 ]; then command sudo "$@"; else command sudo -A "$@"; fi; }\n',
+        base_dir() / "bash_env",
+        "# Added by Multiplex: sudo asks the phone for your fingerprint.\n"
+        "sudo() {\n"
+        '  case " $* " in *" -S "*|*" --stdin "*|*" -A "*|*" --askpass "*) command sudo "$@"; return;; esac\n'
+        f"  if [ -t 0 ] && ! {agent} askpass --ready 2>/dev/null; then command sudo \"$@\"\n"
+        f'  else SUDO_ASKPASS={askpass} command sudo -A "$@"; fi\n'
+        "}\n",
     )
+
+
+SHELL_RC_START = "# >>> multiplex: sudo asks the phone >>>"
+SHELL_RC_END = "# <<< multiplex: sudo asks the phone <<<"
+
+
+def shell_rc() -> Path:
+    return home() / ".bashrc"
+
+
+def update_shell_rc(root: bool) -> None:
+    """Lets sudo in your own terminals ask the phone while root is on, and
+    takes that out again when it is off."""
+    path = shell_rc()
+    if path.is_symlink():
+        path = path.resolve()
+    before = file_text(path)
+    ours = re.compile(r"\n*" + re.escape(SHELL_RC_START) + r".*?" + re.escape(SHELL_RC_END) + r"\n?", re.S)
+    text = before
+    if ours.search(text):
+        text = ours.sub("\n", text).rstrip("\n")
+        text = text + "\n" if text.strip() else ""
+    if root:
+        source = shlex.quote(str(base_dir() / "bash_env"))
+        text = (text.rstrip("\n") + "\n\n" if text.strip() else "") + (
+            f"{SHELL_RC_START}\n[ -f {source} ] && . {source}\n{SHELL_RC_END}\n"
+        )
+    if text != before:
+        mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+        write_atomic(path, text, mode=mode)
 
 
 # ---------------------------------------------------------------------------
@@ -1654,7 +1690,10 @@ def phone_checks_in(cfg: dict, grace: float = PHONE_GRACE) -> bool:
     return True
 
 
-def cmd_askpass(cfg: dict, prompt: str) -> int:
+def cmd_askpass(cfg: dict, prompt: str, ready: bool = False) -> int:
+    if ready:
+        # Asked by sudo in a terminal: use the phone only if it is watching now.
+        return 0 if cfg.get("root") and relay_active(cfg) else 1
     if not cfg.get("root") or not phone_checks_in(cfg):
         sys.stderr.write("multiplex: no phone is watching to approve root\n")
         return 1
@@ -2846,6 +2885,7 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("event", choices=("session-start", "prompt", "stop", "ask", "permission", "notify"))
     a = sub.add_parser("askpass")
     a.add_argument("prompt", nargs="?", default="Password:")
+    a.add_argument("--ready", action="store_true", help="exit 0 if the phone can approve sudo now")
     i = sub.add_parser("inbox")
     isub = i.add_subparsers(dest="inbox_cmd", required=True)
     iw = isub.add_parser("wait")
@@ -2926,7 +2966,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stderr.write(f"multiplex-agent: {e}\n")
             return 0
     elif args.cmd == "askpass":
-        return cmd_askpass(cfg, args.prompt)
+        return cmd_askpass(cfg, args.prompt, ready=args.ready)
     elif args.cmd == "inbox":
         if args.inbox_cmd == "wait":
             known = frozenset(filter(None, args.known.split(",")))
