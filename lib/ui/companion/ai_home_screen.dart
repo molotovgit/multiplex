@@ -11,6 +11,7 @@ import '../settings/settings_widgets.dart';
 import 'companion_screen.dart';
 import 'inbox_sheet.dart';
 import 'memory_setup_screen.dart';
+import '../computers/computer_screen.dart';
 import 'pair_screen.dart';
 import 'shared_memory_screen.dart';
 
@@ -322,7 +323,13 @@ class _ComputersSection extends StatelessWidget {
               if (statuses[h.id]?.lastSync case final t?) 'synced ${ago(t)}',
             ].join(' · '),
           ),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: h.computer
+              ? IconButton(
+                  tooltip: 'Desktop, files and more',
+                  icon: const Icon(Icons.desktop_windows_outlined),
+                  onPressed: () => ComputerScreen.open(context, h),
+                )
+              : const Icon(Icons.chevron_right),
           onTap: () => CompanionScreen.open(context, h),
         ),
       ListTile(

@@ -71,7 +71,7 @@ void main() {
     // In groups by what one comes for, work first.
     for (final tile in [
       'Work',
-      'Agents',
+      'AI',
       'Terminal',
       'Files',
       'Control',

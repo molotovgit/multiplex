@@ -8,7 +8,7 @@ import '../../sessions/error_text.dart';
 import '../../sessions/tailscale_node.dart';
 import '../../src/rust/api/wake.dart';
 import '../common/widgets.dart';
-import '../companion/live_sessions_screen.dart';
+import '../companion/companion_screen.dart';
 import '../desktop/desktop_settings.dart';
 import '../hosts/host_connector.dart';
 import '../hosts/host_editor_screen.dart';
@@ -72,7 +72,7 @@ class ComputerScreen extends StatelessWidget {
       (
         'Work',
         [
-          ComputerFeature(Icons.smart_toy_outlined, 'Agents', 'The AIs running here: watch and message them', () => LiveSessionsScreen.openOn(context, host), primary: true),
+          ComputerFeature(Icons.smart_toy_outlined, 'AI', 'Memory, questions on this phone, running AIs', () => CompanionScreen.open(context, host), primary: true),
           ComputerFeature(Icons.terminal, 'Terminal', 'A shell on the computer', () => HostConnector.openTerminal(context, host)),
           ComputerFeature(Icons.folder_outlined, 'Files', 'Browse, send and fetch', () => ComputerCard.openFiles(context, host)),
         ],

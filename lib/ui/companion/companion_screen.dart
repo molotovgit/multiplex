@@ -9,6 +9,7 @@ import '../../companion/live_sessions.dart';
 import '../../data/models.dart';
 import '../../sessions/session_manager.dart';
 import '../common/widgets.dart';
+import '../computers/computer_screen.dart';
 import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
 import 'continue_work_screen.dart';
@@ -279,7 +280,19 @@ class _CompanionPanelState extends State<CompanionPanel> {
               ),
               ..._aiTools(colors),
             ],
-            if (_enrolled && (status?.omarchy ?? false)) ..._omarchy(colors),
+            // A computer with the full Multiplex program has its own page for
+            // the desktop (the panel there does what the section below does).
+            if (widget.host.computer) ...[
+              const SectionHeader('Desktop'),
+              ListTile(
+                leading: const Icon(Icons.desktop_windows_outlined),
+                title: const Text('Desktop, files and more'),
+                subtitle: const Text('The screen, panel, touchpad, sharing and what the phone lends it'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => ComputerScreen.open(context, widget.host),
+              ),
+            ] else if (_enrolled && (status?.omarchy ?? false))
+              ..._omarchy(colors),
             if (_enrolled) ...[
               const SectionHeader('This computer'),
               ListTile(

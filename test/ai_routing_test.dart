@@ -15,6 +15,7 @@ import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/ssh.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/ui/companion/ai_home_screen.dart';
+import 'package:multiplex/ui/companion/companion_screen.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
 import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/home/home_shell.dart';
@@ -116,29 +117,33 @@ void main() {
     sessions.dispose();
   }
 
-  Future<void> tapAgents(WidgetTester tester) async {
+  testWidgets("a computer's AI tile opens its AI page, and that page leads back to the desktop", (tester) async {
+    await open(tester, hasCompanion: true);
     await tester.tap(find.text('Desk'));
     await tester.pumpAndSettle();
-    final tile = find.descendant(of: find.byType(ComputerScreen), matching: find.text('Agents'));
+    final tile = find.descendant(of: find.byType(ComputerScreen), matching: find.text('AI'));
     await tester.scrollUntilVisible(tile, 120, scrollable: find.descendant(of: find.byType(ComputerScreen), matching: find.byType(Scrollable)).first);
     await tester.tap(tile);
     await tester.pumpAndSettle();
-  }
+    expect(find.byType(CompanionScreen), findsOneWidget);
 
-  testWidgets("a computer's Agents tile opens its running AIs when it has the companion", (tester) async {
-    await open(tester, hasCompanion: true);
-    await tapAgents(tester);
-    expect(find.byType(LiveSessionsScreen), findsOneWidget);
-    expect(tester.widget<LiveSessionsScreen>(find.byType(LiveSessionsScreen)).machineName, 'Desk');
+    final back = find.text('Desktop, files and more');
+    await tester.scrollUntilVisible(back, 200, scrollable: find.descendant(of: find.byType(CompanionScreen), matching: find.byType(Scrollable)).first);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.byType(ComputerScreen).hitTestable(), findsOneWidget);
     await close(tester);
   });
 
-  testWidgets("a computer's Agents tile opens the AI tab when it does not have the companion", (tester) async {
-    await open(tester, hasCompanion: false);
-    await tapAgents(tester);
-    expect(find.byType(ComputerScreen), findsNothing, reason: 'the page over the tabs is closed');
-    expect(find.byType(LiveSessionsScreen), findsNothing);
-    expect(find.byType(AiHomeScreen).hitTestable(), findsOneWidget);
+  testWidgets("the AI tab's computer row opens its desktop page", (tester) async {
+    await open(tester, hasCompanion: true);
+    HomeShell.showAi(tester.element(find.byType(HomeShell)));
+    await tester.pumpAndSettle();
+    final button = find.byTooltip('Desktop, files and more');
+    await tester.scrollUntilVisible(button, 120, scrollable: find.descendant(of: find.byType(AiHomeScreen), matching: find.byType(Scrollable)).first);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.byType(ComputerScreen), findsOneWidget);
     await close(tester);
   });
 
