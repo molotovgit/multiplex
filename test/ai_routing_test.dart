@@ -160,7 +160,8 @@ void main() {
     await open(tester, hasCompanion: false);
     incoming.push(const GoAction('c', 'agents'));
     await tester.pumpAndSettle();
-    expect(find.byType(AiHomeScreen).hitTestable(), findsOneWidget);
+    // No AI there yet: its page, where it is set up.
+    expect(find.byType(ComputerScreen).hitTestable(), findsOneWidget);
     await close(tester);
 
     await open(tester, hasCompanion: true);

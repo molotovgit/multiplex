@@ -8,6 +8,7 @@ import '../../data/vault_store.dart';
 import '../../sessions/tailscale_node.dart';
 import '../../src/rust/api/tailscale_types.dart';
 import '../common/widgets.dart';
+import '../computers/computer_screen.dart';
 import '../hosts/host_connector.dart';
 import '../hosts/host_editor_screen.dart';
 import 'settings_widgets.dart';
@@ -61,22 +62,31 @@ class _TailscaleScreenState extends State<TailscaleScreen> {
     final ok = await Confirm.ask(
       context,
       title: 'Sign out of Tailscale?',
-      message: 'Hosts that connect through Tailscale stop working on this phone until you sign in again.',
+      message: 'Computers and servers reached through Tailscale cannot be reached from this phone until you sign in again.',
       action: 'Sign out',
     );
     if (!ok) return;
     await node.signOut();
   }
 
-  void _addHost(TailscaleDevice device) {
-    final store = AppScope.store(context);
-    final existing = store.hosts.where((h) => h.viaTailscale && (h.address == device.name || h.address == device.dnsName)).firstOrNull;
-    final draft = existing ?? Host(id: VaultStore.newId(), label: device.name, address: device.name, viaTailscale: true, authMode: AuthMode.key);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => HostEditorScreen(host: existing, draft: existing == null ? draft : null),
-      ),
-    );
+  /// The saved computer or server [device] is, if any: a paired computer
+  /// by its tailnet name, a server by the address it was saved with.
+  Host? _savedFor(TailscaleDevice device) => AppScope.store(context).hosts
+      .where((h) => (h.computer && h.tailscaleName == device.name) || (h.viaTailscale && (h.address == device.name || h.address == device.dnsName)))
+      .firstOrNull;
+
+  /// A saved computer opens its page and a saved server its terminal; an
+  /// unknown device is added as a server.
+  void _open(TailscaleDevice device) {
+    final saved = _savedFor(device);
+    if (saved == null) {
+      final draft = Host(id: VaultStore.newId(), label: device.name, address: device.name, viaTailscale: true, authMode: AuthMode.key);
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostEditorScreen(draft: draft)));
+    } else if (saved.computer) {
+      ComputerScreen.open(context, saved);
+    } else {
+      HostConnector.openTerminal(context, saved);
+    }
   }
 
   @override
@@ -103,7 +113,7 @@ class _TailscaleScreenState extends State<TailscaleScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text('No other devices on this tailnet yet.', style: text.bodyMedium?.copyWith(color: colors.muted)),
                   ),
-                for (final d in devices) _DeviceTile(device: d, onAdd: () => _addHost(d), onDesktop: () => _openDesktop(d)),
+                for (final d in devices) _DeviceTile(device: d, saved: _savedFor(d), onTap: () => _open(d)),
                 const SizedBox(height: 8),
                 const HelpText(
                   'Direct means the phone talks to the device peer to peer, the fastest way. '
@@ -118,15 +128,6 @@ class _TailscaleScreenState extends State<TailscaleScreen> {
     );
   }
 
-  Future<void> _openDesktop(TailscaleDevice device) async {
-    final store = AppScope.store(context);
-    final host = store.hosts.where((h) => h.viaTailscale && (h.address == device.name || h.address == device.dnsName)).firstOrNull;
-    if (host == null) {
-      _addHost(device);
-      return;
-    }
-    await HostConnector.openDesktop(context, host);
-  }
 }
 
 class _StatusCard extends StatelessWidget {
@@ -186,11 +187,13 @@ class _StatusCard extends StatelessWidget {
 }
 
 class _DeviceTile extends StatelessWidget {
-  const _DeviceTile({required this.device, required this.onAdd, required this.onDesktop});
+  const _DeviceTile({required this.device, required this.saved, required this.onTap});
 
   final TailscaleDevice device;
-  final VoidCallback onAdd;
-  final VoidCallback onDesktop;
+
+  /// The computer or server this device is saved as, if it is.
+  final Host? saved;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -200,21 +203,16 @@ class _DeviceTile extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       leading: Icon(_iconFor(device.os), color: device.online ? colors.text : colors.muted),
       title: Text(device.name),
-      subtitle: Text('${device.ips.firstOrNull ?? ''} · ${device.os.isEmpty ? 'device' : device.os} · $path'),
-      trailing: PopupMenuButton<int>(
-        tooltip: 'Actions for ${device.name}',
-        onSelected: (v) => v == 0 ? onDesktop() : onAdd(),
-        itemBuilder: (_) => const [
-          PopupMenuItem(
-            value: 0,
-            child: ListTile(leading: Icon(Icons.desktop_windows_outlined), title: Text('Remote desktop')),
-          ),
-          PopupMenuItem(
-            value: 1,
-            child: ListTile(leading: Icon(Icons.add), title: Text('Add as host')),
-          ),
-        ],
+      subtitle: Text(
+        [
+          device.ips.firstOrNull ?? '',
+          device.os.isEmpty ? 'device' : device.os,
+          path,
+          if (saved case final h?) h.computer ? 'your computer' : 'saved server',
+        ].join(' · '),
       ),
+      trailing: saved == null ? TextButton(onPressed: onTap, child: const Text('Add as server')) : const Icon(Icons.chevron_right),
+      onTap: onTap,
     );
   }
 

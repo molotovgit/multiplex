@@ -325,6 +325,17 @@ void main() {
       await close(tester);
     });
 
+    testWidgets('with nothing running, offers a terminal on the computer', (tester) async {
+      final pc = _Pc();
+      await show(
+        tester,
+        LiveSessionsScreen(agent: CompanionAgent(pc.run), machineName: 'omarchy', host: const Host(id: 'pc', label: 'omarchy', address: 'pc')),
+      );
+      expect(find.text('No AI is running'), findsOneWidget);
+      expect(find.text('Open a terminal'), findsOneWidget);
+      await close(tester);
+    });
+
     Future<_Pc> open(WidgetTester tester, String state) async {
       final pc = _Pc()..live = [_ai('mx-claude-1', state, reply: 'All 12 tests pass.')];
       await show(

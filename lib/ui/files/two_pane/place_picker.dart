@@ -4,6 +4,7 @@ import '../../../app/app_motion.dart';
 import '../../../app/theme.dart';
 import '../../../data/models.dart';
 import '../../common/widgets.dart';
+import '../../hosts/host_editor_screen.dart';
 import 'phone_storage.dart';
 
 /// What the user picked for a pane.
@@ -84,7 +85,16 @@ class PlacePicker extends StatelessWidget {
             if (hosts.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Text('No saved servers yet. Add one on Home.', style: TextStyle(color: colors.muted)),
+                child: Text('No saved servers yet.', style: TextStyle(color: colors.muted)),
+              ),
+            if (hosts.isEmpty)
+              ListTile(
+                leading: const Icon(Icons.add),
+                title: const Text('Add an SSH server'),
+                onTap: () {
+                  final navigator = Navigator.of(context)..pop();
+                  navigator.push(MaterialPageRoute<void>(builder: (_) => const HostEditorScreen()));
+                },
               ),
             for (final host in hosts)
               ListTile(

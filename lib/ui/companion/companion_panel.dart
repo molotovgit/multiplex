@@ -300,7 +300,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
         title: const Text('Running AIs'),
         subtitle: const Text('Watch them work and message them'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () => LiveSessionsScreen.open(context, _agent, widget.host.title),
+        onTap: () => LiveSessionsScreen.open(context, _agent, widget.host.title, host: widget.host),
       ),
     ];
   }

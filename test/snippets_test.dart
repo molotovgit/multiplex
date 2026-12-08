@@ -187,7 +187,7 @@ void main() {
     final app = await Harness.pump(tester, () => Harness.launcher((context) => HostPicker.pick(context, title: 'Run on which host?')));
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    expect(find.text('No saved hosts'), findsOneWidget);
+    expect(find.text('Nothing saved yet'), findsOneWidget);
     await app.finish();
   });
 

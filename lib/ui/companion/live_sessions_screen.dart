@@ -9,9 +9,10 @@ import '../../companion/companion_scope.dart';
 import '../../companion/live_sessions.dart';
 import '../../data/models.dart';
 import '../common/widgets.dart';
-import '../home/home_shell.dart';
+import '../computers/computer_screen.dart';
 import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
+import '../terminal/terminal_screen.dart';
 import 'inbox_sheet.dart';
 
 /// Whether a polling screen should ask again: it is the top screen and the
@@ -30,33 +31,38 @@ class LiveSessionsScreen extends StatefulWidget {
     super.key,
     required this.agent,
     required this.machineName,
+    this.host,
     this.every = const Duration(seconds: 3),
   });
 
   final CompanionAgent agent;
   final String machineName;
 
+  /// The computer, so an empty list can offer a terminal there.
+  final Host? host;
+
   /// How often the list is asked for again.
   final Duration every;
 
-  static Future<void> open(BuildContext context, CompanionAgent agent, String machineName) => Navigator.of(context)
+  static Future<void> open(BuildContext context, CompanionAgent agent, String machineName, {Host? host}) => Navigator.of(context)
       .push(
         MaterialPageRoute<void>(
-          builder: (_) => LiveSessionsScreen(agent: agent, machineName: machineName),
+          builder: (_) => LiveSessionsScreen(agent: agent, machineName: machineName, host: host),
         ),
       );
 
-  /// The running AIs of [host] when it has the companion (connecting to
-  /// it first); otherwise the AI tab, where a computer is given it.
+  /// The running AIs of [host] when its AI is set up (connecting to it
+  /// first); otherwise its page, where the AI is set up.
   static Future<void> openOn(BuildContext context, Host host) async {
     final companion = CompanionScope.read(context);
     if (companion == null || !AppScope.store(context).companion.isMachine(host.id)) {
-      HomeShell.showAi(context);
+      Toast.show(context, 'AI is not set up on ${host.title} yet.');
+      await ComputerScreen.open(context, host);
       return;
     }
     final session = await HostConnector.connect(context, host);
     if (session == null || !context.mounted) return;
-    await open(context, companion.agentFor(session), host.title);
+    await open(context, companion.agentFor(session), host.title, host: host);
   }
 
   @override
@@ -173,13 +179,24 @@ class _LiveSessionsScreenState extends State<LiveSessionsScreen> {
     );
   }
 
+  /// A new terminal on the computer, to install tmux or start an AI.
+  Future<void> _terminal() async {
+    final session = await HostConnector.connect(context, widget.host!);
+    if (session != null && mounted) await TerminalScreen.openNew(context, session);
+  }
+
   Widget _empty() {
     final tmux = _tmux;
+    final terminal = widget.host == null ? null : _terminal;
     if (tmux != null && tmux.missing) {
-      return const EmptyState(
+      return EmptyState(
         icon: Icons.terminal,
         title: 'Install tmux on this computer first',
-        message: 'The phone can message an AI only when it runs inside tmux. Install tmux there, then come back.',
+        message:
+            'The phone can message an AI only when it runs inside tmux. Install it there (on Omarchy: '
+            'sudo pacman -S tmux); this list updates by itself.',
+        actionLabel: terminal == null ? null : 'Open a terminal',
+        onAction: terminal,
       );
     }
     if (tmux != null && !tmux.on) {
@@ -197,7 +214,9 @@ class _LiveSessionsScreenState extends State<LiveSessionsScreen> {
     return EmptyState(
       icon: Icons.smart_toy_outlined,
       title: 'No AI is running',
-      message: 'Open a new terminal on ${widget.machineName} and start an AI tool there; it shows up here.',
+      message: 'Start an AI tool in a terminal on ${widget.machineName}; it shows up here.',
+      actionLabel: terminal == null ? null : 'Open a terminal',
+      onAction: terminal,
     );
   }
 }

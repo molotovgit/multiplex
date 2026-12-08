@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../data/models.dart';
+import '../../sessions/tailscale_node.dart';
 import '../common/widgets.dart';
+import '../settings/tailscale_screen.dart';
 
 /// Name, address, port and user name.
 class ServerFields extends StatelessWidget {
@@ -304,10 +306,20 @@ class AdvancedFields extends StatelessWidget {
           contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.hub_outlined),
           title: const Text('Connect through Tailscale'),
-          subtitle: const Text('Works from anywhere, no VPN app needed. Use the device name as the address (for example omarchy). Sign in under Settings, Tailscale.'),
+          subtitle: const Text('Works from anywhere, no VPN app needed. Use the device name as the address (for example omarchy).'),
           value: viaTailscale,
           onChanged: onTailscale,
         ),
+        // Tailscale needs this phone signed in; sign in from right here.
+        if (viaTailscale && TailscaleNode.instance.available && !TailscaleNode.instance.running)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const TailscaleScreen())),
+              icon: const Icon(Icons.login),
+              label: const Text('Sign in to Tailscale'),
+            ),
+          ),
         const SizedBox(height: 4),
         DropdownButtonFormField<String?>(
           initialValue: viaTailscale ? null : selected,

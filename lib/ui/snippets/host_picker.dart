@@ -4,6 +4,7 @@ import '../../app/app_motion.dart';
 import '../../app/app_scope.dart';
 import '../../data/models.dart';
 import '../common/widgets.dart';
+import '../hosts/host_editor_screen.dart';
 
 /// Asks which saved host to use, in a bottom sheet.
 abstract final class HostPicker {
@@ -43,18 +44,29 @@ class HostPickerSheet extends StatelessWidget {
               child: Text(title, style: Theme.of(context).textTheme.titleLarge),
             ),
             if (hosts.isEmpty)
-              const EmptyState(
+              EmptyState(
                 icon: Icons.dns_outlined,
-                title: 'No saved hosts',
-                message: 'Add a server on Home first, then come back here.',
+                title: 'Nothing saved yet',
+                message: 'Pair a computer or add a server, then choose it here.',
+                actionLabel: 'Add an SSH server',
+                onAction: () {
+                  final navigator = Navigator.of(context)..pop();
+                  navigator.push(MaterialPageRoute<void>(builder: (_) => const HostEditorScreen()));
+                },
               )
             else
               Flexible(
-                child: ListView.builder(
+                child: ListView(
                   shrinkWrap: true,
                   padding: const EdgeInsets.only(bottom: 16),
-                  itemCount: hosts.length,
-                  itemBuilder: (context, i) => HostChoiceTile(key: ValueKey(hosts[i].id), host: hosts[i]),
+                  children: [
+                    // Computers and servers apart, as on Home.
+                    for (final (name, group) in [('Computers', hosts.where((h) => h.computer)), ('Servers', hosts.where((h) => !h.computer))])
+                      if (group.isNotEmpty) ...[
+                        SectionHeader(name),
+                        for (final h in group) HostChoiceTile(key: ValueKey(h.id), host: h),
+                      ],
+                  ],
                 ),
               ),
           ],
@@ -64,7 +76,7 @@ class HostPickerSheet extends StatelessWidget {
   }
 }
 
-/// One host in the picker. The dot shows whether it is already connected.
+/// One computer or server in the picker. The dot shows whether it is already connected.
 class HostChoiceTile extends StatelessWidget {
   const HostChoiceTile({super.key, required this.host});
 

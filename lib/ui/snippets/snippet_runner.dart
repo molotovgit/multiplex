@@ -12,7 +12,7 @@ abstract final class SnippetRunner {
       Toast.show(context, 'Type a command first.');
       return;
     }
-    final host = await HostPicker.pick(context, title: 'Run on which host?');
+    final host = await HostPicker.pick(context, title: 'Run on which computer or server?');
     if (host == null || !context.mounted) return;
     await RemoteRunSheet.show(
       context,
