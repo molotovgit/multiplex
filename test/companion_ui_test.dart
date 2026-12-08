@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:multiplex/app/app_scope.dart';
 import 'package:multiplex/app/theme.dart';
@@ -240,6 +241,9 @@ void main() {
       expect(find.textContaining('Your AI needs you'), findsNothing);
       await watch(tester, [question, permission]);
       expect(find.text('Your AI needs you · 2'), findsOneWidget);
+      // At the top, clear of the keyboard and the Add button at the bottom.
+      final screen = tester.getSize(find.byType(Scaffold).first);
+      expect(tester.getBottomLeft(find.text('Your AI needs you · 2')).dy, lessThan(screen.height / 4));
       expect(find.text('Which database?'), findsNothing);
       await tester.tap(find.text('Your AI needs you · 2'));
       await tester.pumpAndSettle();
@@ -477,6 +481,20 @@ void main() {
       await tester.tap(find.text('When the computer is locked'));
       await tester.pumpAndSettle();
       expect(store.companion.relay, RelayMode.locked);
+    });
+
+    testWidgets("AI tab: the notification sound opens Android's page for Multiplex's channel", (tester) async {
+      final calls = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('multiplex/companion-notices'), (call) async {
+        calls.add(call.method);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('multiplex/companion-notices'), null));
+      await show(tester, const AiHomeScreen());
+      await tester.scrollUntilVisible(find.text('Notification sound'), 200);
+      await tester.tap(find.text('Notification sound'));
+      await tester.pump();
+      expect(calls, contains('soundSettings'));
     });
   });
 

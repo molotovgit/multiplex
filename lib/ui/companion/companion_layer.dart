@@ -31,7 +31,7 @@ class _CompanionFirstRunState extends State<CompanionFirstRun> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// A small pill over every screen while Claude waits for an answer. It
+/// A small pill at the top of every screen while an AI waits for an answer. It
 /// says only how many, so nothing private shows over a locked app; the
 /// sheet behind it asks to unlock first when app lock is on.
 class InboxPill extends StatelessWidget {
@@ -50,31 +50,36 @@ class InboxPill extends StatelessWidget {
         ValueListenableBuilder(
           valueListenable: InboxSheet.showing,
           builder: (context, sheets, pill) => sheets == 0 && count > 0 ? pill! : const SizedBox.shrink(),
+          // At the top, under the title bar: the bottom has the keyboard
+          // (Multiplex's own is part of the screen) and the Add button.
           child: Positioned(
-            right: 16,
-            bottom: MediaQuery.paddingOf(context).bottom + 96,
-            child: Material(
-              color: colors.accent,
-              shape: const StadiumBorder(),
-              elevation: 6,
-              child: InkWell(
-                customBorder: const StadiumBorder(),
-                onTap: () {
-                  final nav = navigatorKey.currentContext;
-                  if (nav != null) InboxSheet.open(nav);
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.smart_toy_outlined, color: colors.onAccent, size: 20),
-                      const SizedBox(width: 8),
-                      Text(
-                        count == 1 ? 'Your AI needs you' : 'Your AI needs you · $count',
-                        style: TextStyle(color: colors.onAccent, fontWeight: FontWeight.w600),
-                      ),
-                    ],
+            left: 0,
+            right: 0,
+            top: MediaQuery.paddingOf(context).top + kToolbarHeight + 8,
+            child: Center(
+              child: Material(
+                color: colors.accent,
+                shape: const StadiumBorder(),
+                elevation: 6,
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: () {
+                    final nav = navigatorKey.currentContext;
+                    if (nav != null) InboxSheet.open(nav);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.smart_toy_outlined, color: colors.onAccent, size: 20),
+                        const SizedBox(width: 8),
+                        Text(
+                          count == 1 ? 'Your AI needs you' : 'Your AI needs you · $count',
+                          style: TextStyle(color: colors.onAccent, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
