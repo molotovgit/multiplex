@@ -8,8 +8,10 @@ import 'package:multiplex/app/theme_spec.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
+import 'package:multiplex/sessions/connect_flow.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/keys.dart' show KeyKind, KeyPairInfo;
+import 'package:multiplex/src/rust/api/ssh.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/ui/keys/authorized_keys.dart';
 import 'package:multiplex/ui/keys/key_detail_screen.dart';
@@ -365,4 +367,55 @@ void main() {
     expect(app.store.knownHosts.single.fingerprint, 'SHA256:srv', reason: 'Undo trusts the same key again');
     await app.finish();
   });
+
+  testWidgets('after installing a key, it offers to log in with it', (tester) async {
+    final store = await VaultStore.open(MemoryBackend());
+    final key = Sample.key();
+    store
+      ..saveKey(key)
+      ..saveHost(const Host(id: 'h2', label: 'Box', address: 'box', username: 'me'));
+    final sessions = _Installing(store);
+    await tester.pumpWidget(AppScope(
+      vault: store,
+      manager: sessions,
+      child: MaterialApp(
+        theme: AppTheme.build(BuiltInThemes.matteBlack),
+        home: Builder(builder: (context) => Scaffold(body: TextButton(onPressed: () => KeyInstaller.install(context, key), child: const Text('Install')))),
+      ),
+    ));
+    await tester.tap(find.text('Install'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Box'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Key installed on Box'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10)); // Closes the sheet.
+    await tester.pumpAndSettle();
+    expect(find.text('Log in to Box with this key?'), findsOneWidget);
+    await tester.tap(find.text('Use this key'));
+    await tester.pumpAndSettle();
+    expect(store.host('h2')!.keyId, key.id);
+    expect(store.host('h2')!.authMode, AuthMode.key);
+    await store.flush();
+    sessions.dispose();
+  });
+}
+
+/// Connects to anything; the install command reports the key added.
+class _Installing extends SessionManager {
+  _Installing(super.store);
+
+  @override
+  Future<LiveSession> connect(Host host, ConnectPrompter prompter) async => LiveSession(id: 's', host: host, ssh: _Ssh());
+}
+
+class _Ssh implements SshSession {
+  @override
+  bool isConnected() => true;
+
+  @override
+  Future<ExecOutput> exec({required String command, required int maxBytes}) async =>
+      const ExecOutput(stdout: AuthorizedKeys.addedMarker, stderr: '', exitCode: 0, truncated: false);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

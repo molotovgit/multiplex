@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../../app/app_scope.dart';
 import '../../data/models.dart';
 import '../../src/rust/api/ssh_types.dart';
+import '../common/widgets.dart';
 import '../snippets/host_picker.dart';
 import '../snippets/remote_run_sheet.dart';
 import '../snippets/run_output_view.dart';
@@ -62,7 +64,7 @@ abstract final class AuthorizedKeys {
     if (output.exitCode == 0 && output.stdout.contains(addedMarker)) {
       return RemoteVerdict(
         ok: true,
-        message: 'Key installed on $hostTitle. To log in with it, choose this key in its connection details.',
+        message: 'Key installed on $hostTitle.',
         showOutput: false,
       );
     }
@@ -72,11 +74,13 @@ abstract final class AuthorizedKeys {
   }
 }
 
-/// "Install on a server": pick a saved host, connect, add the key.
+/// "Install on a server": pick a saved computer or server, connect, add
+/// the key, then offer to log in with it from now on.
 abstract final class KeyInstaller {
   static Future<void> install(BuildContext context, StoredKey key) async {
-    final host = await HostPicker.pick(context, title: 'Install the key on which server?');
+    final host = await HostPicker.pick(context, title: 'Install the key on which computer or server?');
     if (host == null || !context.mounted) return;
+    var installed = false;
     await RemoteRunSheet.show(
       context,
       host: host,
@@ -84,8 +88,23 @@ abstract final class KeyInstaller {
         title: 'Install "${key.name}"',
         command: AuthorizedKeys.installCommand(key.publicOpenssh),
         showCommand: false,
-        judge: (output) => AuthorizedKeys.verdict(output, host.title),
+        judge: (output) {
+          final verdict = AuthorizedKeys.verdict(output, host.title);
+          installed = verdict.ok;
+          return verdict;
+        },
       ),
     );
+    if (!installed || host.keyId == key.id || !context.mounted) return;
+    final use = await Confirm.ask(
+      context,
+      title: 'Log in to ${host.title} with this key?',
+      message: 'From now on Multiplex logs in to ${host.title} with "${key.name}" instead of how it does now.',
+      action: 'Use this key',
+    );
+    if (!use || !context.mounted) return;
+    final store = AppScope.store(context);
+    final current = store.host(host.id) ?? host;
+    store.saveHost(current.copyWith(keyId: () => key.id, authMode: AuthMode.key));
   }
 }
