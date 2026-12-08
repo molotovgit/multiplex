@@ -85,6 +85,14 @@ final sudo = CompanionRequest(
 List<String> keys(RequestNotice n) => [for (final a in n.actions) a.key];
 
 void main() {
+  test('a notification shows plain words, not Markdown marks', () {
+    expect(
+      plainText('I removed the **Flag** column from `results.dart`.\n## Next\n- see [the PR](https://x.y/1)'),
+      'I removed the Flag column from results.dart.\nNext\nsee the PR',
+    );
+    expect(plainText('2 * 3 is six'), '2 * 3 is six');
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('request to notification', () {

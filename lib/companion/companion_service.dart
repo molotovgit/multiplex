@@ -188,7 +188,7 @@ class CompanionService extends ChangeNotifier {
     // Each waiting request gets its own notification, with answer buttons,
     // from CompanionNotices; only the computer's heads-ups are posted here.
     for (final n in batch.notices) {
-      _notify(n.title, n.body);
+      _notify(n.title, plainText(n.body));
     }
     if (changed) notifyListeners();
   }

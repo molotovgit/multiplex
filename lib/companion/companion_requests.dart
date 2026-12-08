@@ -135,6 +135,14 @@ class CompanionRequest {
 }
 
 /// A heads-up from a computer, such as "Claude finished".
+/// [text] without its Markdown marks, for a notification, which shows
+/// them literally: `**bold**`, `` `code` ``, `[link](url)`, headings and
+/// list bullets become plain words.
+String plainText(String text) => text
+    .replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)]*\)'), (m) => m[1]!)
+    .replaceAll(RegExp(r'\*\*|__|`'), '')
+    .replaceAll(RegExp(r'^[ \t]*(#{1,6}|[-*+])[ \t]+', multiLine: true), '');
+
 class CompanionNotice {
   const CompanionNotice({required this.title, required this.body, required this.machine});
 

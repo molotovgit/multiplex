@@ -68,6 +68,9 @@ object CompanionNotices {
 
     private fun builder(app: Context, title: String): Notification.Builder =
         Notification.Builder(app, CHANNEL_ID).setSmallIcon(R.drawable.ic_stat_connected).setContentTitle(title)
+            // The answers are the AI's own choices: no "Good question" chips
+            // that the system makes up and would send as the answer.
+            .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setAllowSystemGeneratedContextualActions(false) }
 
     /** Opens the app on its inbox (MainActivity hands it to Flutter, behind the app lock). */
     private fun opensInbox(app: Context, tag: String): PendingIntent {
@@ -118,6 +121,7 @@ object CompanionNotices {
             val reply = action["reply"] == true
             val made = Notification.Action.Builder(null, label, answers(app, args, key, reply))
                 .setAuthenticationRequired(action["unlock"] != false)
+                .setAllowGeneratedReplies(false)
             if (reply) made.addRemoteInput(RemoteInput.Builder(KEY_REPLY).setLabel(label).build())
             builder.addAction(made.build())
         }
