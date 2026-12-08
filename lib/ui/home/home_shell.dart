@@ -58,7 +58,7 @@ class _HomeShellState extends State<HomeShell> {
   static const _railBreakpoint = 720.0;
 
   static const _destinations = [
-    _Destination('Hosts', AppIcons.hosts),
+    _Destination('Home', AppIcons.hosts),
     _Destination('Sessions', AppIcons.sessions),
     _Destination('AI', AppIcons.ai),
     _Destination('Snippets', AppIcons.snippets),

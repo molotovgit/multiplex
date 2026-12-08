@@ -138,6 +138,7 @@ void main() {
         keepaliveSecs: 0,
         connectTimeoutSecs: 5,
         forwardAgent: false,
+        viaTailscale: false,
       ),
       root.path,
     ).exec(command: 'ssh-ed25519 AAAA', maxBytes: 1000);

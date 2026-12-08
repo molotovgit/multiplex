@@ -41,8 +41,8 @@ object CompanionNotices {
 
     private var channel: MethodChannel? = null
 
-    fun register(messenger: BinaryMessenger, activity: Activity) {
-        val app = activity.applicationContext
+    /** Registered once on the app's engine (see AppEngine), which outlives the screen. */
+    fun register(messenger: BinaryMessenger, app: Context) {
         channel = MethodChannel(messenger, CHANNEL).apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -50,18 +50,12 @@ object CompanionNotices {
                     "note" -> note(app, call.argument<String>("tag") ?: "", call.argument<String>("title") ?: "", call.argument<String>("body") ?: "")
                     "withdraw" -> manager(app).cancel(call.argument<String>("tag") ?: "", ID)
                     "clear" -> clear(app)
-                    "askPermission" -> askPermission(activity)
+                    "askPermission" -> AppEngine.activity.get()?.let(::askPermission)
                     else -> return@setMethodCallHandler result.notImplemented()
                 }
                 result.success(null)
             }
         }
-    }
-
-    /** The engine is going away: answers can no longer be sent from here. */
-    fun unregister() {
-        channel?.setMethodCallHandler(null)
-        channel = null
     }
 
     private fun manager(app: Context): NotificationManager {

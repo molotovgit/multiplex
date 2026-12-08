@@ -114,7 +114,8 @@ class HostTile extends StatelessWidget {
           1 => _openFiles(context),
           2 => _open(context, TunnelsScreen(host: host)),
           8 => ServerStatusScreen.open(context, host),
-          10 => CompanionScreen.open(context, host),
+          11 => CompanionScreen.open(context, host),
+          10 => HostConnector.openDesktop(context, host),
           9 => AppScope.store(context).saveHost(host.copyWith(favourite: !host.favourite)),
           3 => _open(context, HostEditorScreen(host: host)),
           4 => _duplicate(context),
@@ -147,12 +148,16 @@ class HostTile extends StatelessWidget {
             child: ListTile(leading: Icon(Icons.swap_horiz), title: Text('Tunnels')),
           ),
           PopupMenuItem(
+            value: 10,
+            child: ListTile(leading: Icon(Icons.desktop_windows_outlined), title: Text('Remote desktop')),
+          ),
+          PopupMenuItem(
             value: 8,
             child: ListTile(leading: Icon(Icons.monitor_heart_outlined), title: Text('Server status')),
           ),
           if (CompanionScope.maybeOf(context) != null)
             const PopupMenuItem(
-              value: 10,
+              value: 11,
               child: ListTile(leading: Icon(Icons.hub_outlined), title: Text('Companion')),
             ),
           const PopupMenuDivider(),

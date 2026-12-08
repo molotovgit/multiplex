@@ -30,5 +30,7 @@ project(":app") {
         // Pairing: Google's code scanner reads a QR code without the app
         // needing the camera permission (Play services shows its own screen).
         dependencies.add("implementation", "com.google.android.gms:play-services-code-scanner:16.1.0")
+        // Google's page scanner, for photographing text that a computer then reads.
+        dependencies.add("implementation", "com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
     }
 }

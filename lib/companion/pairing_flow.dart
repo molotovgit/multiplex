@@ -100,6 +100,7 @@ class PairingFlow {
           keepaliveSecs: 0,
           connectTimeoutSecs: 8,
           forwardAgent: false,
+          viaTailscale: false,
         ));
         reached = address;
         break;
