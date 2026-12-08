@@ -70,7 +70,7 @@ void main() {
     final app = await Harness.pump(tester, () => const SnippetsScreen());
     expect(find.text('Disk usage'), findsOneWidget);
     expect(find.text('df -h'), findsOneWidget);
-    expect(find.byTooltip('Run on a host'), findsWidgets);
+    expect(find.byTooltip('Run on a computer or server'), findsWidgets);
 
     await tester.enterText(find.byType(TextField), 'free');
     await tester.pump();

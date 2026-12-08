@@ -170,8 +170,8 @@ class _DesktopMenuSheetState extends State<_DesktopMenuSheet> {
                 ),
                 ActionChip(
                   avatar: const Icon(Icons.terminal, size: 18),
-                  label: const Text('Terminal'),
-                  tooltip: 'Super + Enter',
+                  label: const Text('Terminal window'),
+                  tooltip: 'Super + Enter: a terminal on the computer\'s screen',
                   onPressed: () => _shortcut(const [LinuxKey.leftMeta], LinuxKey.enter),
                 ),
                 ActionChip(

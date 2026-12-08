@@ -28,7 +28,7 @@ class DialogPrompter implements ConnectPrompter {
       title: wasWrong ? 'Password refused' : 'Password',
       message: wasWrong ? 'The server refused that password for $username@$host. Try again.' : 'Enter the password for $username@$host.',
       label: 'Password',
-      rememberLabel: 'Save password for this host',
+      rememberLabel: 'Save the password',
     );
   }
 

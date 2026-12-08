@@ -22,10 +22,10 @@ class CommandHistorySheet extends StatefulWidget {
   static Future<void> openFor(BuildContext context, CommandTarget target) async {
     final hostId = target.hostId;
     if (hostId == null) {
-      Toast.show(context, 'Command history is kept for saved hosts');
+      Toast.show(context, 'Command history is kept for saved computers and servers');
       return;
     }
-    final name = AppScope.store(context).host(hostId)?.title ?? 'this host';
+    final name = AppScope.store(context).host(hostId)?.title ?? 'this server';
     await show(context, hostId: hostId, hostName: name, target: target);
   }
 
@@ -194,7 +194,7 @@ class _EmptyHistory extends StatelessWidget {
       : const EmptyState(
           icon: Icons.history,
           title: 'No commands yet',
-          message: 'Commands you run on this host show up here, newest first.',
+          message: 'Commands you run here show up in this list, newest first.',
         );
 }
 

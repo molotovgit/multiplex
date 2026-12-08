@@ -132,7 +132,7 @@ class BackgroundsSection extends StatelessWidget {
           ),
           SwitchListTile(
             title: const Text('Behind the app\'s screens too'),
-            subtitle: const Text('Hosts, Sessions and the other main screens, dimmed more so text stays readable'),
+            subtitle: const Text('Home, Sessions and the other main screens, dimmed more so text stays readable'),
             value: backdrop.onScreens,
             onChanged: (v) => setBackdrop(backdrop.copyWith(onScreens: v)),
           ),

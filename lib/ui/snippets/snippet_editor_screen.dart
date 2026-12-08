@@ -139,7 +139,7 @@ class _SnippetEditorScreenState extends State<SnippetEditorScreen> {
                         child: OutlinedButton.icon(
                           onPressed: _run,
                           icon: const Icon(Icons.play_arrow_outlined),
-                          label: const Text('Run on a host'),
+                          label: const Text('Run on…'),
                         ),
                       ),
                     ),

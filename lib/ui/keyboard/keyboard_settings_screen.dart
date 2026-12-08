@@ -103,7 +103,7 @@ class KeyboardOptionsList extends StatelessWidget {
         const SectionHeader('Typing'),
         SwitchListTile(
           title: const Text('Show recent commands'),
-          subtitle: const Text('A row of the commands you ran on this host, above the keys'),
+          subtitle: const Text('A row of the commands you ran on this computer or server, above the keys'),
           value: settings.showRecentCommands,
           onChanged: (on) => _save(context, settings.copyWith(showRecentCommands: on)),
         ),

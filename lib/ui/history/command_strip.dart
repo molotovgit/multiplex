@@ -45,7 +45,7 @@ class CommandStrip extends StatelessWidget {
         final entries = hostId == null ? const <HistoryEntry>[] : history.suggest(hostId, target.typedLine).take(maxChips).toList();
         final String? hint;
         if (hostId == null) {
-          hint = 'Save this host to keep its commands';
+          hint = 'Save this server to keep its commands';
         } else if (history.recent(hostId).isEmpty) {
           hint = 'Commands you run show up here';
         } else if (entries.isEmpty) {

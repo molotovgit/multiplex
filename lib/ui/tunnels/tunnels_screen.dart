@@ -36,7 +36,7 @@ class TunnelsScreen extends StatelessWidget {
               icon: Icons.swap_horiz,
               title: 'No tunnels yet',
               message:
-                  'A tunnel forwards a port through this server, for example to open a database or a web page '
+                  'A tunnel forwards a port through this computer or server, for example to open a database or a web page '
                   'that only the server can reach.',
               actionLabel: 'Create a tunnel',
               onAction: () => TunnelEditorSheet.show(context, hostId: host.id),

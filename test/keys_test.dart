@@ -333,7 +333,7 @@ void main() {
     expect(find.text('Web'), findsOneWidget, reason: 'the host using the key is listed');
     await tester.tap(find.text('Delete key'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('1 host uses it and will switch to password login'), findsOneWidget);
+    expect(find.textContaining('1 computer or server uses it and will switch to password login'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Delete key'));
     await tester.pumpAndSettle();
     expect(app.store.keys, isEmpty);

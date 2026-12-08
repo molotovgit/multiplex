@@ -179,7 +179,7 @@ void main() {
       );
       expect(
         () => CompanionAgent(missing.run).status(),
-        throwsA(isA<AgentError>().having((e) => e.message, 'message', contains('not installed'))),
+        throwsA(isA<AgentError>().having((e) => e.message, 'message', contains('not set up'))),
       );
     });
 

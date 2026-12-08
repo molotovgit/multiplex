@@ -147,7 +147,7 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
     final path = _path.text.trim();
     if (path.isEmpty || path.contains(RegExp(r'\s'))) throw const _Problem('Enter a folder without spaces');
     final companion = CompanionScope.read(context);
-    if (companion == null) throw const _Problem('The companion is not running');
+    if (companion == null) throw const _Problem('AI is not available on this device');
     final session = await HostConnector.connect(context, host);
     if (session == null) throw _Problem('Not connected to ${host.title}');
     final key = await _ensureKey();

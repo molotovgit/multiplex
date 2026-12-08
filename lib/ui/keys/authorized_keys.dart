@@ -62,7 +62,7 @@ abstract final class AuthorizedKeys {
     if (output.exitCode == 0 && output.stdout.contains(addedMarker)) {
       return RemoteVerdict(
         ok: true,
-        message: 'Key installed on $hostTitle. To log in with it, edit the host and choose this key.',
+        message: 'Key installed on $hostTitle. To log in with it, choose this key in its connection details.',
         showOutput: false,
       );
     }

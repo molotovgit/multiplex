@@ -3,7 +3,7 @@
      follow the app's dark Ember look (see ic_launcher_colors.xml). -->
 <resources>
     <string name="widget_title">Multiplex</string>
-    <string name="widget_empty">Mark hosts as favourite in Multiplex to see them here.</string>
+    <string name="widget_empty">Mark computers or servers as favourite in Multiplex to see them here.</string>
     <string name="widget_description">Your favourite servers. Tap one to connect.</string>
     <string name="widget_connect_to">Connect to %1$s</string>
 

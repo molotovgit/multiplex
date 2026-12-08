@@ -53,7 +53,7 @@ class _SnippetsScreenState extends State<SnippetsScreen> {
               ? EmptyState(
                   icon: Icons.bolt_outlined,
                   title: 'No snippets yet',
-                  message: 'Save commands you type often. Insert them into a terminal with one tap, or run them on a host.',
+                  message: 'Save commands you type often. Insert them into a terminal with one tap, or run them on a computer or server.',
                   actionLabel: 'New snippet',
                   onAction: _create,
                 )
@@ -73,7 +73,7 @@ class _SnippetsScreenState extends State<SnippetsScreen> {
                                   snippet: snippet,
                                   onTap: () => SnippetEditorScreen.open(context, snippet: snippet),
                                   trailing: IconButton(
-                                    tooltip: 'Run on a host',
+                                    tooltip: 'Run on a computer or server',
                                     icon: const Icon(Icons.play_arrow_outlined),
                                     onPressed: () => _run(snippet),
                                   ),

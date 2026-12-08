@@ -146,7 +146,7 @@ class _ExportPanelState extends State<ExportPanel> {
           autovalidateMode: _tried ? AutovalidateMode.onUserInteraction : AutovalidateMode.disabled,
           child: BackupCard(
             children: [
-              const HelpText('Saves your hosts, keys, snippets, known hosts, tunnels, themes and settings in one encrypted file.'),
+              const HelpText('Saves your computers and servers, keys, snippets, known hosts, tunnels, themes and settings in one encrypted file.'),
               BackupSummaryView(summary: BackupSummary.ofStore(store)),
               const NoticeBox(
                 tone: NoticeTone.warning,

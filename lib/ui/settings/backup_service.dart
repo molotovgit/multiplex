@@ -172,7 +172,7 @@ class BackupSummary {
 
   /// Each count with its name, in a fixed order.
   List<(int, String)> get parts => [
-        (hosts, SettingsFormat.count(hosts, 'host', 'hosts')),
+        (hosts, SettingsFormat.count(hosts, 'computer or server', 'computers and servers')),
         (keys, SettingsFormat.count(keys, 'key', 'keys')),
         (snippets, SettingsFormat.count(snippets, 'snippet', 'snippets')),
         (knownHosts, SettingsFormat.count(knownHosts, 'known host', 'known hosts')),

@@ -157,15 +157,19 @@ class _HostEditorScreenState extends State<HostEditorScreen> {
                       value: _askUnlock,
                       onChanged: (on) => setState(() => _askUnlock = on),
                     ),
-                    const SectionHeader('Organise'),
-                    OrganiseFields(
-                      groups: store.groups,
-                      groupId: _groupId,
-                      onGroup: (id) => setState(() => _groupId = id),
-                      onNewGroup: _newGroup,
-                      tag: _tag,
-                      onTag: (t) => setState(() => _tag = t),
-                    ),
+                    // Groups and colours sort Home's server list; computers
+                    // are cards above it.
+                    if (!_original.computer) ...[
+                      const SectionHeader('Organise'),
+                      OrganiseFields(
+                        groups: store.groups,
+                        groupId: _groupId,
+                        onGroup: (id) => setState(() => _groupId = id),
+                        onNewGroup: _newGroup,
+                        tag: _tag,
+                        onTag: (t) => setState(() => _tag = t),
+                      ),
+                    ],
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       value: _favourite,

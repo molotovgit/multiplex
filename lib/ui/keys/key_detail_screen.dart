@@ -200,11 +200,11 @@ class KeyUsersTile extends StatelessWidget {
     return ListTile(
       leading: const AppIcon(AppIcons.hosts),
       title: Text(switch (users.length) {
-        0 => 'No hosts use this key yet',
-        1 => '1 host',
-        final n => '$n hosts',
+        0 => 'Nothing uses this key yet',
+        1 => '1 computer or server',
+        final n => '$n computers and servers',
       }),
-      subtitle: users.isEmpty ? const Text('Choose it in a host\'s settings to log in with it.') : Text(names),
+      subtitle: users.isEmpty ? const Text('Choose it in a server\'s connection details to log in with it.') : Text(names),
     );
   }
 }
@@ -220,9 +220,9 @@ class DeleteKeyButton extends StatelessWidget {
   Future<void> _delete(BuildContext context) async {
     final store = AppScope.store(context);
     final hosts = switch (users) {
-      0 => 'No hosts use it.',
-      1 => '1 host uses it and will switch to password login.',
-      final n => '$n hosts use it and will switch to password login.',
+      0 => 'Nothing uses it.',
+      1 => '1 computer or server uses it and will switch to password login.',
+      final n => '$n computers and servers use it and will switch to password login.',
     };
     final sure = await Confirm.ask(
       context,

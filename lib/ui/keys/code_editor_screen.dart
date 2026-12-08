@@ -176,9 +176,9 @@ class _CodeEditorScreenState extends State<CodeEditorScreen> {
                 child: DropdownButtonFormField<String?>(
                   initialValue: hostId,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Offer for host', helperText: 'When this host asks for a code, it is offered in one tap'),
+                  decoration: const InputDecoration(labelText: 'Offer for', helperText: 'When this computer or server asks for a code, it is offered in one tap'),
                   items: [
-                    const DropdownMenuItem<String?>(value: null, child: Text('No host')),
+                    const DropdownMenuItem<String?>(value: null, child: Text('Nothing')),
                     for (final h in hosts) DropdownMenuItem<String?>(value: h.id, child: Text(h.title)),
                   ],
                   onChanged: (id) => setState(() => _hostId = id),

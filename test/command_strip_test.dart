@@ -137,7 +137,7 @@ void main() {
 
   testWidgets('the strip explains itself when there is nothing to show', (tester) async {
     final (store, sessions) = await StripFixture.pump(tester, CommandStrip(target: FakeTarget(hostId: null), onOpenHistory: () {}));
-    expect(find.text('Save this host to keep its commands'), findsOneWidget);
+    expect(find.text('Save this server to keep its commands'), findsOneWidget);
     store.clearCommands('h1');
     await StripFixture.finish(tester, sessions);
   });

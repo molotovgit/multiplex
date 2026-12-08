@@ -64,7 +64,7 @@ class QuickConnectTile extends StatelessWidget {
       title: Text('Connect to ${target.display}'),
       subtitle: const Text('Without saving it first'),
       onTap: () => _connect(context),
-      trailing: TextButton(onPressed: () => _save(context), child: const Text('Save host')),
+      trailing: TextButton(onPressed: () => _save(context), child: const Text('Save server')),
     );
   }
 }

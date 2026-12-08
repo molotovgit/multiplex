@@ -185,15 +185,15 @@ class CompanionAgent {
     if (line.isEmpty) {
       final why = result.stderr.trim();
       if (result.exitCode == 127 || why.contains('No such file')) {
-        throw const AgentError('The companion is not installed on this computer.');
+        throw const AgentError('AI is not set up on this computer.');
       }
-      throw AgentError(why.isEmpty ? 'The companion did not answer.' : why);
+      throw AgentError(why.isEmpty ? 'The AI helper on the computer did not answer.' : why);
     }
     final Map<String, dynamic> json;
     try {
       json = (jsonDecode(line) as Map).cast<String, dynamic>();
     } on FormatException {
-      throw const AgentError('The companion answered with something unreadable.');
+      throw const AgentError('The AI helper on the computer answered with something unreadable.');
     }
     if (!allowFailure && json['ok'] == false) throw AgentError(json['error'] as String? ?? 'Failed');
     return json;
@@ -217,7 +217,7 @@ class CompanionAgent {
     final result = await _run(command);
     if (result.exitCode != 0 && result.exitCode != null) {
       final why = result.stderr.trim();
-      throw AgentError(why.isEmpty ? 'Installing the companion failed (exit ${result.exitCode})' : why);
+      throw AgentError(why.isEmpty ? 'Setting up AI failed (exit ${result.exitCode})' : why);
     }
     final version = (jsonDecode(result.stdout.trim().split('\n').last) as Map)['version'];
     return '$version';

@@ -85,7 +85,7 @@ class _ServerStatusScreenState extends State<ServerStatusScreen> {
     final status = _status;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Server status'),
+        title: Text('Status of ${widget.host.title}'),
         actions: [
           if (status != null) IconButton(tooltip: 'Update now', icon: const Icon(Icons.refresh), onPressed: status.refresh),
           if (_session != null)

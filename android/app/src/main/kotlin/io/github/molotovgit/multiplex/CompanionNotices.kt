@@ -61,7 +61,7 @@ object CompanionNotices {
     private fun manager(app: Context): NotificationManager {
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(CHANNEL_ID, "Your AI needs you", NotificationManager.IMPORTANCE_HIGH)
-        channel.description = "When Claude on a companion computer waits for an answer. Shown on top of the screen, so it can be answered there."
+        channel.description = "When the AI on one of your computers waits for an answer. Shown on top of the screen, so it can be answered there."
         manager.createNotificationChannel(channel)
         return manager
     }

@@ -89,7 +89,7 @@ class _ChooseFileStep extends StatelessWidget {
   Widget build(BuildContext context) => _StepColumn(
         children: [
           const _StepLabel(1, 'choose the backup file'),
-          const HelpText('Brings back hosts, keys, snippets, known hosts, tunnels, themes and settings from a backup file.'),
+          const HelpText('Brings back computers and servers, keys, snippets, known hosts, tunnels, themes and settings from a backup file.'),
           if (controller.error != null) NoticeBox(tone: NoticeTone.error, text: controller.error!),
           Align(
             alignment: Alignment.centerLeft,
@@ -203,7 +203,7 @@ class _ModeStep extends StatelessWidget {
     final ok = await Confirm.ask(
       context,
       title: 'Replace everything?',
-      message: 'Your current hosts, keys, snippets, known hosts, tunnels, themes and settings are deleted '
+      message: 'Your current computers and servers, keys, snippets, known hosts, tunnels, themes and settings are deleted '
           'and the backup takes their place. This cannot be undone.',
       action: 'Replace everything',
     );
