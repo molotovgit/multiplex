@@ -72,7 +72,7 @@ class ComputerScreen extends StatelessWidget {
       (
         'Work',
         [
-          ComputerFeature(Icons.smart_toy_outlined, 'AI', 'Memory, questions on this phone, running AIs', () => CompanionScreen.open(context, host), primary: true),
+          ComputerFeature(Icons.smart_toy_outlined, 'AI', 'Memory, answers, running AIs', () => CompanionScreen.open(context, host), primary: true),
           ComputerFeature(Icons.terminal, 'Terminal', 'A shell on the computer', () => HostConnector.openTerminal(context, host)),
           ComputerFeature(Icons.folder_outlined, 'Files', 'Browse, send and fetch', () => ComputerCard.openFiles(context, host)),
         ],

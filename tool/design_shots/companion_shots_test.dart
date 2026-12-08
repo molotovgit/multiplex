@@ -34,6 +34,7 @@ import 'package:multiplex/ui/companion/live_sessions_screen.dart';
 import 'package:multiplex/ui/companion/memory_history_screen.dart';
 import 'package:multiplex/ui/companion/memory_setup_screen.dart';
 import 'package:multiplex/ui/companion/pair_screen.dart';
+import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
 import 'package:multiplex/ui/companion/shared_memory_screen.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
@@ -577,5 +578,31 @@ void main() {
 
   testWidgets('pair a computer', (tester) async {
     await shot(tester, 'c17-pair', const PairScreen());
+  });
+
+  void pairedByProgram() => store.saveHost(
+    store.host('h1')!.copyWith(computer: true, tailscaleName: () => 'omarchy', mac: () => 'a8:a1:59:12:34:56', pairedAs: () => 'Galaxy S21 FE'),
+  );
+
+  testWidgets('AI tab · a computer with the full program', (tester) async {
+    pairedByProgram();
+    store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
+    ask([], status: true);
+    await shot(tester, 'c21-ai-tab-computer', const AiHomeScreen(), act: () => tester.scrollUntilVisible(find.text('Add a computer'), 200));
+  });
+
+  testWidgets('companion screen · desktop link', (tester) async {
+    pairedByProgram();
+    await shot(tester, 'c22-companion-desktop-link', panel(), act: () => tester.scrollUntilVisible(find.text('Desktop, files and more'), 300));
+  });
+
+  testWidgets('computer page', (tester) async {
+    pairedByProgram();
+    await shot(tester, 'c23-computer-page', const ComputerScreen(hostId: 'h1'));
+  });
+
+  testWidgets('computer page · lend the phone', (tester) async {
+    pairedByProgram();
+    await shot(tester, 'c23b-computer-page-lend', const ComputerScreen(hostId: 'h1'), act: () => tester.scrollUntilVisible(find.text('Wake'), 300));
   });
 }
