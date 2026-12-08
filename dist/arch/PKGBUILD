@@ -26,7 +26,8 @@ optdepends=(
   "gst-plugin-pipewire: the phone's camera as a PipeWire camera (with gstreamer and gst-plugins-base)"
   "v4l2loopback-dkms: the phone's camera for every program that uses a webcam"
 )
-options=('!debug')
+# '!lto': makepkg's link-time optimisation breaks the Qt bridge of the window (cxx-qt).
+options=('!debug' '!lto')
 
 _repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
