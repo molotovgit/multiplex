@@ -709,6 +709,16 @@ void main() {
     sessions.dispose();
   });
 
+  for (final (name, target) in [('c38b-settings-keyboard', 'Terminal keyboard'), ('c38c-settings-about', 'About Multiplex')]) {
+    testWidgets('settings · $target', (tester) async {
+      await shot(tester, name, const HomeShell(), act: () async {
+        await tester.tap(find.text('Settings').last);
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(find.text(target), 300, scrollable: find.byType(Scrollable).last);
+      });
+    });
+  }
+
   testWidgets('settings · tools', (tester) async {
     await shot(tester, 'c38-settings-tools', const HomeShell(), act: () => tester.tap(find.text('Settings').last));
   });
