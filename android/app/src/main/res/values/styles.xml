@@ -2,6 +2,9 @@
 <resources>
     <!-- Theme applied to the Android Window while the process is starting when the OS's Dark Mode setting is off -->
     <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <!-- Flutter draws its own focus rings: without this Android outlines the
+             whole app in its focus colour after any key press. -->
+        <item name="android:defaultFocusHighlightEnabled">false</item>
         <!-- Show a splash screen on the activity. Automatically removed when
              the Flutter engine draws its first frame -->
         <item name="android:windowBackground">@drawable/launch_background</item>
@@ -13,6 +16,9 @@
 
          This Theme is only used starting with V2 of Flutter's Android embedding. -->
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <!-- Flutter draws its own focus rings: without this Android outlines the
+             whole app in its focus colour after any key press. -->
+        <item name="android:defaultFocusHighlightEnabled">false</item>
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
 </resources>
