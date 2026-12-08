@@ -5,6 +5,7 @@ import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../companion/companion_scope.dart';
 import '../../companion/companion_settings.dart';
+import '../../companion/github_sign_in.dart';
 import '../../data/models.dart';
 import '../../data/vault_store.dart';
 import '../../src/rust/api/keys.dart' show KeyKind;
@@ -12,14 +13,19 @@ import '../common/widgets.dart';
 import '../hosts/host_connector.dart';
 import '../keys/key_tools.dart';
 import '../settings/settings_widgets.dart';
+import 'github_sign_in_dialog.dart';
 
 /// Where Claude's memory is backed up and shared between computers: a
 /// private GitHub repository or one of the user's servers. Shown once on
 /// first start, and again from Settings.
 class MemorySetupScreen extends StatefulWidget {
-  const MemorySetupScreen({super.key, this.keys = const NativeKeyTools(), this.firstRun = false});
+  const MemorySetupScreen({super.key, this.keys = const NativeKeyTools(), this.firstRun = false, this.gitHub});
 
   final KeyTools keys;
+
+  /// Signs in to GitHub to make the repository; null uses the real one when
+  /// this build has a GitHub client ID.
+  final GitHubSignIn? gitHub;
 
   /// Shown on first start: "Not now" is offered and leads into the app.
   final bool firstRun;
@@ -46,6 +52,11 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
 
   /// The hub was prepared (server) or the key shown (GitHub).
   bool _keyShown = false;
+
+  /// The repository was made and given the key by signing in to GitHub.
+  bool _keyAdded = false;
+
+  bool get _canSignIn => widget.gitHub != null || GitHubSignIn.available;
 
   @override
   void dispose() {
@@ -99,6 +110,21 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
     await _ensureKey();
     _draft = _draft.copyWith(hub: MemoryHub.github, repository: repo);
     setState(() => _keyShown = true);
+  });
+
+  Future<void> _signInGitHub() => _run(() async {
+    final key = await _ensureKey();
+    if (!mounted) return;
+    final repo = await GitHubSignInDialog.run(context, publicKey: key.publicOpenssh, signIn: widget.gitHub);
+    if (repo == null) return;
+    _repo.text = repo;
+    _draft = _draft.copyWith(hub: MemoryHub.github, repository: repo);
+    if (mounted) {
+      setState(() {
+        _keyShown = true;
+        _keyAdded = true;
+      });
+    }
   });
 
   Future<void> _prepareServer() => _run(() async {
@@ -191,8 +217,27 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
 
   List<Widget> _githubStep(AppColors colors) {
     final key = _syncKey;
+    if (_keyAdded) {
+      return [
+        NoticeBox(
+          tone: NoticeTone.success,
+          text: 'The private repository ${_draft.repository} is ready, with a key that reaches only it.',
+        ),
+      ];
+    }
     return [
-      const HelpText('Create a private repository on GitHub first, then enter it here.'),
+      if (_canSignIn) ...[
+        const HelpText('Sign in once and Multiplex makes a private repository for the memory.'),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          icon: const Icon(Icons.login),
+          label: const Text('Sign in with GitHub'),
+          onPressed: _busy ? null : _signInGitHub,
+        ),
+        const SizedBox(height: 20),
+        const HelpText('Or use a private repository you made yourself:'),
+      ] else
+        const HelpText('Create a private repository on GitHub first, then enter it here.'),
       const SizedBox(height: 12),
       TextField(
         controller: _repo,
