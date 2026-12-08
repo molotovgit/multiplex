@@ -37,7 +37,7 @@ multiplex doctor     # checks that everything is ready
 multiplex bar on     # optional: Multiplex in the Omarchy bar
 ```
 
-`multiplex setup` turns the SSH server on with key-only logins, opens the firewall for SSH from the home network and Tailscale only, and makes sure gliff is installed. For access away from home, also join your tailnet: `sudo tailscale up`.
+`multiplex setup` turns the SSH server on with key-only logins, opens the firewall for SSH from private networks (home, office, a phone's hotspot: a laptop moves between them) and Tailscale only, and makes sure gliff is installed. For access away from home, also join your tailnet: `sudo tailscale up`.
 
 ## 2. Pair the phone
 

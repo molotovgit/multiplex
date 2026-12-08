@@ -135,7 +135,7 @@ pub fn doctor() -> Vec<Check> {
             Some(false) => "password logins are on: run `multiplex setup`",
             None => "not set in sshd's configuration (passwords are allowed by default): run `multiplex setup`",
         }),
-        check("Firewall", if ufw { None } else { Some(false) }, false, if ufw { "ufw is on; `sudo ufw status` shows whether SSH is open to the home network and Tailscale" } else { "ufw is not running" }),
+        check("Firewall", if ufw { None } else { Some(false) }, false, if ufw { "ufw is on; `sudo ufw status` shows whether SSH is open to private networks and Tailscale" } else { "ufw is not running" }),
         check("gliff", Some(on_path("gliff-server")), true, if on_path("gliff-server") { "gliff-server found" } else { "gliff is not installed: sudo pacman -S gliff" }),
         check("Hyprland", Some(hyprland_running()), true, if hyprland_running() { "a session is running" } else { "no session found (log in to the desktop)" }),
         check("Tailscale", Some(ts.is_some()), false, &ts.map(|n| format!("connected as {n}")).unwrap_or_else(|| "not connected: the phone reaches this computer on the home network only".into())),
@@ -212,9 +212,9 @@ pub fn setup_steps() -> Vec<(&'static str, Vec<String>)> {
         ("Start the SSH server now and at every boot", sh("systemctl enable --now sshd && systemctl reload sshd")),
     ];
     if on_path("ufw") {
-        if let Some(net) = home_network() {
-            steps.push(("Firewall: SSH from the home network", sh(&format!("ufw allow from {net} to any port 22 proto tcp comment 'Multiplex: SSH from the home network'"))));
-        }
+        // Every private network, not only the one the computer is on now: a
+        // laptop moves between them, and logins take keys only.
+        steps.push(("Firewall: SSH from private networks (home, office, a phone's hotspot)", sh(&private_network_rules())));
         steps.push(("Firewall: SSH over Tailscale", sh("ufw allow in on tailscale0 to any port 22 proto tcp comment 'Multiplex: SSH over Tailscale'")));
     }
     if !on_path("gliff-server") {
@@ -230,12 +230,17 @@ pub fn setup_steps() -> Vec<(&'static str, Vec<String>)> {
     steps
 }
 
-/// The home network as `address/prefix`, for the firewall rule.
-fn home_network() -> Option<String> {
-    let (_, device) = default_route();
-    let json = run("ip", &["-j", "-4", "route", "show", "dev", &device?])?;
-    let routes: serde_json::Value = serde_json::from_str(&json).ok()?;
-    routes.as_array()?.iter().filter_map(|r| r["dst"].as_str()).find(|d| d.contains('/')).map(str::to_owned)
+/// The private address ranges (RFC 1918) a phone on the same network as
+/// the computer comes from.
+const PRIVATE_NETWORKS: [&str; 3] = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
+
+/// The firewall rules that let SSH in from every private network.
+fn private_network_rules() -> String {
+    let rules: Vec<String> = PRIVATE_NETWORKS
+        .iter()
+        .map(|net| format!("ufw allow from {net} to any port 22 proto tcp comment 'Multiplex: SSH from private networks'"))
+        .collect();
+    rules.join(" && ")
 }
 
 /// The wired NetworkManager connection the default route uses, and whether
@@ -256,6 +261,17 @@ fn wake_on_lan() -> Option<(String, bool)> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn ssh_is_let_in_from_every_private_network_and_nothing_else() {
+        let rules = private_network_rules();
+        for net in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] {
+            assert!(rules.contains(&format!("ufw allow from {net} to any port 22 proto tcp")), "{rules}");
+        }
+        assert_eq!(rules.matches("ufw allow").count(), 3);
+        assert!(!rules.contains("from any"));
+    }
+
     use super::*;
 
     #[test]
