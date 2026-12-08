@@ -92,7 +92,7 @@ void main() {
       expect(bar.bottom, lessThanOrEqualTo(800 - 12));
       await tester.tap(find.descendant(of: find.byKey(HomeShell.floatingBarKey), matching: find.text('Settings')));
       await tester.pumpAndSettle();
-      expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 5);
+      expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 2);
       await h.finish(tester);
     });
 
@@ -138,12 +138,12 @@ void main() {
     testWidgets('icons switch between outlined and filled', (tester) async {
       final h = _Harness();
       await h.open(tester);
-      expect(find.byIcon(Icons.terminal_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.tune_outlined), findsOneWidget);
       h.store.saveTheme(h.store.activeTheme.copyWith(id: 'filled', style: const ThemeStyle(icons: IconStyle.filled)));
       h.store.updateSettings(h.store.settings.copyWith(themeId: 'filled'));
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.terminal_outlined), findsNothing);
-      expect(find.byIcon(Icons.terminal), findsOneWidget);
+      expect(find.byIcon(Icons.tune_outlined), findsNothing);
+      expect(find.byIcon(Icons.tune), findsOneWidget);
       await h.finish(tester);
     });
   });

@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_icons.dart';
 import '../../app/app_scope.dart';
+import '../../app/screen_privacy.dart';
 import '../../app/theme.dart';
 import '../../app/theme_spec.dart';
 import '../../data/app_settings.dart';
 import '../appearance/appearance_screen.dart';
 import '../common/widgets.dart';
+import '../keys/keychain_screen.dart';
+import '../sessions/recordings_screen.dart';
+import '../snippets/snippets_screen.dart';
 import 'about_screen.dart';
 import 'app_lock_setup.dart';
 import 'backup_screen.dart';
@@ -58,6 +62,7 @@ class SettingsScreen extends StatelessWidget {
           builder: (context, _) => ListView(
             padding: const EdgeInsets.only(bottom: 32),
             children: [
+              const _ToolsSection(),
               _AppearanceSection(theme: store.activeTheme),
               _TerminalSection(settings: store.settings),
               _KeyboardSection(layout: KeyBarLayout(store.settings.keyBar)),
@@ -77,6 +82,43 @@ class SettingsScreen extends StatelessWidget {
 /// Opens [screen] on top of settings.
 abstract final class SettingsNavigation {
   static Future<void> open(BuildContext context, Widget screen) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
+}
+
+/// The tools that used to have tabs of their own: saved commands, and SSH
+/// keys with one-time codes. Both are also reached from where they are
+/// used (a terminal's snippets, a server's key).
+class _ToolsSection extends StatelessWidget {
+  const _ToolsSection();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SectionHeader('Tools'),
+      ListTile(
+        leading: Icon(AppIcons.snippets.outlined),
+        title: const Text('Snippets'),
+        subtitle: const Text('Saved commands, run on any computer or server'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => SettingsNavigation.open(context, const SnippetsScreen()),
+      ),
+      ListTile(
+        leading: Icon(AppIcons.keychain.outlined),
+        title: const Text('Keychain'),
+        subtitle: const Text('SSH keys, one-time codes, known hosts'),
+        trailing: const Icon(Icons.chevron_right),
+        // Keys and codes stay out of screenshots.
+        onTap: () => SettingsNavigation.open(context, const PrivateScreen(active: true, child: KeychainScreen())),
+      ),
+      ListTile(
+        leading: const Icon(Icons.video_library_outlined),
+        title: const Text('Recordings'),
+        subtitle: const Text('Terminal sessions you recorded'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => SettingsNavigation.open(context, const RecordingsScreen()),
+      ),
+    ],
+  );
 }
 
 /// The current theme, with its colours, opening the appearance screen.

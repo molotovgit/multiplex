@@ -15,6 +15,7 @@ import 'host_editor_screen.dart';
 import 'host_tile.dart';
 import '../computers/computer_card.dart';
 import '../companion/pair_screen.dart';
+import '../home/open_now_section.dart';
 import 'quick_connect.dart';
 
 /// The saved servers: search, recent ones first, then by group. Tap a host
@@ -71,6 +72,7 @@ class _HostsScreenState extends State<HostsScreen> {
           final header = [
             const UpdateBanner(),
             _SearchField(controller: _search, onChanged: _onQuery),
+            const OpenNowSection(),
             ..._arrived(context, computers),
             if (computers.isNotEmpty) ...[
               const SectionHeader('Computers'),

@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import '../../app/app_icons.dart';
 import '../../app/app_motion.dart';
 import '../../app/app_scope.dart';
-import '../../app/screen_privacy.dart';
 import '../../app/theme.dart';
 import '../../app/theme_look.dart';
 import '../../app/theme_slides.dart';
@@ -19,10 +18,7 @@ import '../common/theme_backdrop.dart';
 import '../companion/ai_home_screen.dart';
 import '../../companion/companion_scope.dart';
 import '../hosts/hosts_screen.dart';
-import '../keys/keychain_screen.dart';
-import '../sessions/sessions_screen.dart';
 import '../settings/settings_screen.dart';
-import '../snippets/snippets_screen.dart';
 import 'tab_scrub.dart';
 
 /// One top-level place in the app.
@@ -64,10 +60,7 @@ class _HomeShellState extends State<HomeShell> {
 
   static const _destinations = [
     _Destination('Home', AppIcons.hosts),
-    _Destination('Sessions', AppIcons.sessions),
     _Destination('AI', AppIcons.ai),
-    _Destination('Snippets', AppIcons.snippets),
-    _Destination('Keychain', AppIcons.keychain),
     _Destination('Settings', AppIcons.settings),
   ];
 
@@ -80,23 +73,14 @@ class _HomeShellState extends State<HomeShell> {
   /// The companion's first run (see CompanionFirstRun) lands on the AI tab.
   bool get _firstRun => CompanionScope.read(context) != null && !AppScope.store(context).companion.onboarded;
 
-  static const _pages = <Widget>[
-    HostsScreen(),
-    SessionsScreen(),
-    AiHomeScreen(),
-    SnippetsScreen(),
-    KeychainScreen(),
-    SettingsScreen(),
-  ];
+  /// Three places: your computers and servers (with what is open now),
+  /// the AI, and settings (with the tools: snippets and the keychain).
+  static const _pages = <Widget>[HostsScreen(), AiHomeScreen(), SettingsScreen()];
 
-  /// Where the Keychain is: it shows keys and codes, so it is kept out of
-  /// screenshots while open.
-  static const _keychainIndex = 4;
-  static const _aiIndex = 2;
-  static const _sessionsIndex = 1;
+  static const _aiIndex = 1;
 
   /// Where Settings is in [_destinations].
-  static const _settingsIndex = 5;
+  static const _settingsIndex = 2;
 
   // A first run lands on the AI tab, behind the memory setup.
   late final _pager = PageController(initialPage: _index);
@@ -155,12 +139,7 @@ class _HomeShellState extends State<HomeShell> {
       controller: _pager,
       onPageChanged: _paged,
       children: [
-        for (final (i, page) in _pages.indexed)
-          // Sessions shows live terminal previews, so it is kept out of
-          // screenshots like the terminal and the keychain.
-          _KeepAlive(
-            child: i == _keychainIndex || i == _sessionsIndex ? PrivateScreen(active: _index == i, child: page) : page,
-          ),
+        for (final page in _pages) _KeepAlive(child: page),
       ],
     );
     final slide = look.style.backdrop.onScreens ? ActiveSlide.of(theme, store.settings) : null;
@@ -253,10 +232,10 @@ class _NavModel {
 
   bool isSettings(_Destination d) => d.label == 'Settings';
 
-  /// Open connections, shown as a badge on Sessions.
+  /// Open connections, shown as a badge on Home, where they are listed.
   final int sessionCount;
 
-  int badgeFor(_Destination d) => d.label == 'Sessions' ? sessionCount : 0;
+  int badgeFor(_Destination d) => d.label == 'Home' ? sessionCount : 0;
 }
 
 /// A destination's icon in the theme's icon style, with the sessions badge.

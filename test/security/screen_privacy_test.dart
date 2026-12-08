@@ -92,7 +92,7 @@ void main() {
     await app.finish();
   });
 
-  testWidgets('the keychain tab is hidden from screenshots only while it is open', (tester) async {
+  testWidgets('the keychain is hidden from screenshots only while it is open', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -102,11 +102,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(ScreenPrivacy.instance.secure, isFalse);
 
-    await tester.tap(find.text('Keychain').last);
+    await tester.tap(find.text('Settings').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keychain'));
     await tester.pumpAndSettle();
     expect(ScreenPrivacy.instance.secure, isTrue);
 
-    await tester.tap(find.text('Home').last);
+    await tester.pageBack();
     await tester.pumpAndSettle();
     expect(ScreenPrivacy.instance.secure, isFalse);
     expect(_sent, [true, false]);

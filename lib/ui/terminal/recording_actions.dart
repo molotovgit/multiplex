@@ -10,7 +10,7 @@ abstract final class RecordingActions {
   static Future<void> toggle(BuildContext context, TerminalController terminal, {RecordingLibrary? library}) async {
     if (terminal.recording) {
       terminal.stopRecording();
-      Toast.show(context, 'Recording saved. Find it in Sessions > Recordings.');
+      Toast.show(context, 'Recording saved. Find it in Settings > Recordings.');
       return;
     }
     try {

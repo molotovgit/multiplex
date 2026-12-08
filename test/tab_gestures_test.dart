@@ -44,7 +44,6 @@ void main() {
     await tester.fling(find.byType(PageView), const Offset(-300, 0), 1500);
     await tester.pumpAndSettle();
     expect(_selected(tester), 1);
-    expect(find.text('Sessions'), findsWidgets);
     await tester.fling(find.byType(PageView), const Offset(300, 0), 1500);
     await tester.pumpAndSettle();
     expect(_selected(tester), 0);
@@ -55,12 +54,12 @@ void main() {
     final (_, sessions) = await _open(tester);
     final gesture = await tester.startGesture(_slot(tester, 0));
     for (var i = 1; i <= 20; i++) {
-      await gesture.moveTo(Offset.lerp(_slot(tester, 0), _slot(tester, 3), i / 20)!);
+      await gesture.moveTo(Offset.lerp(_slot(tester, 0), _slot(tester, 2), i / 20)!);
       await tester.pump(const Duration(milliseconds: 16));
     }
     await gesture.up();
     await tester.pumpAndSettle();
-    expect(_selected(tester), 3);
+    expect(_selected(tester), 2);
     await _finish(tester, sessions);
   });
 
@@ -93,12 +92,12 @@ void main() {
 
   testWidgets('changing to a theme with another bar keeps the open screen', (tester) async {
     final (store, sessions) = await _open(tester);
-    await tester.tapAt(_slot(tester, 4));
+    await tester.tapAt(_slot(tester, 2));
     await tester.pumpAndSettle();
     store.updateSettings(store.settings.copyWith(themeId: BuiltInThemes.tokyoNight.id)); // a floating bar
     await tester.pumpAndSettle();
-    expect(_selected(tester), 4);
-    expect(tester.widget<PageView>(find.byType(PageView).first).controller!.page, 4);
+    expect(_selected(tester), 2);
+    expect(tester.widget<PageView>(find.byType(PageView).first).controller!.page, 2);
     await _finish(tester, sessions);
   });
 
