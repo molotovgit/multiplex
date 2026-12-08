@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app/app_scope.dart';
+import '../companion/companion_scope.dart';
 import '../ui/common/widgets.dart';
+import '../ui/companion/inbox_sheet.dart';
 import '../ui/hosts/host_connector.dart';
 import '../ui/share/share_upload_screen.dart';
 import 'incoming_actions.dart';
@@ -60,6 +62,9 @@ class _IncomingActionsHandlerState extends State<IncomingActionsHandler> {
         await HostConnector.openTerminal(context, host);
       case ShareAction(:final files):
         await ShareUploadScreen.open(context, files);
+      case OpenInboxAction():
+        // As the pill does: with app lock on, the sheet asks for the owner first.
+        if (CompanionScope.read(context) != null) await InboxSheet.open(context);
     }
   }
 

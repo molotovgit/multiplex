@@ -139,9 +139,8 @@ class CompanionService extends ChangeNotifier {
     final fresh = now.where((r) => !before.contains(r.id)).toList();
     final changed = fresh.isNotEmpty || now.length != before.length;
     _pending[w.key] = now;
-    for (final r in fresh) {
-      _notify('Claude on ${r.machine}', r.title);
-    }
+    // Each waiting request gets its own notification, with answer buttons,
+    // from CompanionNotices; only the computer's heads-ups are posted here.
     for (final n in batch.notices) {
       _notify(n.title, n.body);
     }

@@ -275,7 +275,7 @@ void main() {
       ],
     };
 
-    test('shows new questions once, notifies, and sends the answer back', () async {
+    test('shows new questions once, passes on heads-ups, and sends the answer back', () async {
       var polls = 0;
       var answered = false;
       final pc = FakeComputer((c) {
@@ -296,8 +296,9 @@ void main() {
       companion.watch('s', 'h1', CompanionAgent(pc.run));
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(companion.pending.single.hostId, 'h1');
-      expect(notices, containsAll(['Claude on pc: Go?', 'Claude finished: all green']));
-      expect(notices.where((n) => n.startsWith('Claude on pc')), hasLength(1));
+      // The question itself gets its own notification (CompanionNotices);
+      // only the computer's heads-up is posted here.
+      expect(notices, ['Claude finished: all green']);
 
       await companion.answer(companion.pending.single, CompanionRequest.answers({'Go?': 'Yes'}));
       expect(companion.pending, isEmpty);

@@ -120,13 +120,12 @@ void main() {
   }
 
   testWidgets('sudo asks the phone, which answers with the saved password after a fingerprint', (tester) async {
-    final (service, unlock, posted) = await phone(tester);
+    final (service, unlock, _) = await phone(tester);
     service.saveRootPassword('h1', _rootPassword);
 
     // What sudo -A does: run the askpass program and read its answer.
     var askpass = omarchy.run('$program askpass "[sudo] password for me: "');
     await until(tester, () => find.text('Run as root?').evaluate().isNotEmpty);
-    expect(posted, contains('Claude on omarchy'));
     await tester.tap(find.text('Approve'));
     final out = await settle(tester, askpass);
     expect(out.exitCode, 0);

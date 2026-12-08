@@ -60,6 +60,7 @@ class MainActivity : FlutterFragmentActivity() {
         PdfChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         StorageChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         UpdateChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
+        CompanionNotices.register(flutterEngine.dartExecutor.binaryMessenger, this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SCREEN_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "setKeepScreenOn" -> {
@@ -105,6 +106,12 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
         watchNetwork(MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NETWORK_CHANNEL))
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        // No Flutter left to answer from a notification (see CompanionNotices).
+        CompanionNotices.unregister()
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun watchNetwork(channel: MethodChannel) {

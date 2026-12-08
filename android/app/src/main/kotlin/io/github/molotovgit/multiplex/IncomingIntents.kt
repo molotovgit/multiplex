@@ -12,7 +12,8 @@ import java.io.File
  * Flutter side collects them ("take"):
  * - a tap on a host in the home-screen widget (connect to it), accepted
  *   only with this install's [ConnectToken];
- * - files shared from another app (upload them to a server).
+ * - files shared from another app (upload them to a server);
+ * - a tap on a companion request's notification (open the inbox).
  *
  * Shared files arrive as content links that only this activity may read,
  * so each one is copied into the app's cache first (on a background
@@ -27,6 +28,10 @@ class IncomingIntents(private val context: Context, private val onChanged: () ->
     /** Reads [intent]; returns true when it was one of ours. */
     fun read(intent: Intent?): Boolean = when (intent?.action) {
         ACTION_CONNECT -> readConnect(intent)
+        CompanionNotices.ACTION_OPEN_INBOX -> {
+            add(mapOf("type" to "inbox"))
+            true
+        }
         Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> readShare(intent)
         else -> false
     }

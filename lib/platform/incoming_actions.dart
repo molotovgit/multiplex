@@ -1,7 +1,8 @@
 import 'package:flutter/services.dart';
 
 /// Something Android asked the app to do from outside: a tap on a host in
-/// the home-screen widget, or files shared from another app.
+/// the home-screen widget, files shared from another app, or a tap on a
+/// notification of Claude's waiting questions.
 sealed class IncomingAction {
   const IncomingAction();
 
@@ -21,6 +22,8 @@ sealed class IncomingAction {
             if (f is Map && f['name'] is String && f['path'] is String) SharedFile(name: f['name'] as String, path: f['path'] as String),
         ];
         return parsed.isEmpty ? null : ShareAction(parsed);
+      case 'inbox':
+        return const OpenInboxAction();
     }
     return null;
   }
@@ -39,6 +42,11 @@ class ShareAction extends IncomingAction {
   const ShareAction(this.files);
 
   final List<SharedFile> files;
+}
+
+/// Show what Claude waits for (the companion inbox).
+class OpenInboxAction extends IncomingAction {
+  const OpenInboxAction();
 }
 
 class SharedFile {

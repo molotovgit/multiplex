@@ -65,6 +65,9 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps the user's open SSH terminal sessions and port forwards connected while the app is in the background." />
         </service>
+        <!-- A button of a companion request's notification, or a reply typed
+             into it (see CompanionNotices). -->
+        <receiver android:name=".CompanionAnswerReceiver" android:exported="false" />
         <!-- The home-screen widget with favourite hosts. -->
         <receiver
             android:name=".FavouritesWidget"

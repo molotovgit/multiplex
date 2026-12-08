@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'app/terminal_fonts.dart';
 import 'app/multiplex_app.dart';
+import 'companion/companion_notices.dart';
 import 'companion/companion_service.dart';
 import 'data/vault_backend.dart';
 import 'data/vault_store.dart';
@@ -34,6 +35,8 @@ Future<void> main() async {
   final updates = UpdateController(store: store, platform: const AndroidUpdatePlatform());
   // Claude's questions from companion computers, and memory sync setup.
   final companion = CompanionService(store, sessions);
+  // A notification per waiting request, answerable from the notification.
+  CompanionNotices(companion, store);
   runApp(MultiplexApp(store: store, sessions: sessions, updates: updates, companion: companion));
   unawaited(updates.start());
 }
