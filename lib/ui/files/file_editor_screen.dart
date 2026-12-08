@@ -180,7 +180,7 @@ class _FileEditorScreenState extends State<FileEditorScreen> {
                   child: Column(
                     children: [
                       if (!connected)
-                        const ConnectionLostBanner(message: 'The connection to this server closed, so changes cannot be saved. Copy anything you need first.'),
+                        const ConnectionLostBanner(message: 'The connection closed, so changes cannot be saved here. Copy anything you need, then open the file again.'),
                       if (_readOnly)
                         const NoticeBanner(
                           icon: Icons.lock_outline,

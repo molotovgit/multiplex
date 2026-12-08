@@ -14,6 +14,7 @@ import 'package:multiplex/platform/incoming_actions.dart';
 import 'package:multiplex/platform/incoming_actions_handler.dart';
 import 'package:multiplex/platform/share_targets_sync.dart';
 import 'package:multiplex/sessions/session_manager.dart';
+import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/hosts/host_editor_screen.dart';
 import 'package:multiplex/ui/hosts/host_tile.dart';
 
@@ -183,8 +184,23 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('That host is no longer saved in Multiplex.'), findsOneWidget);
+      expect(find.text('That computer or server is no longer saved in Multiplex.'), findsOneWidget);
       await tester.pumpAndSettle(const Duration(seconds: 5));
+      await store.flush();
+      sessions.dispose();
+    });
+
+    testWidgets('a widget tap on a computer opens its page', (tester) async {
+      final incoming = FakeIncoming();
+      final (store, sessions) = await pump(
+        tester,
+        IncomingActionsHandler(channel: incoming, child: const Scaffold(body: Text('home'))),
+      );
+      store.saveHost(const Host(id: 'pc', label: 'Desk', address: 'desk', computer: true));
+      incoming.push(const ConnectAction('pc'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ComputerScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
       await store.flush();
       sessions.dispose();
     });

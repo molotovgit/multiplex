@@ -50,9 +50,12 @@ class FilesWidth extends StatelessWidget {
 
 /// A strip across the top that says the connection is gone.
 class ConnectionLostBanner extends StatelessWidget {
-  const ConnectionLostBanner({super.key, this.message = 'The connection to this server closed. Reconnect from Sessions to work with files again.'});
+  const ConnectionLostBanner({super.key, this.message = 'The connection closed.', this.onReconnect});
 
   final String message;
+
+  /// Shows a Reconnect button that runs this.
+  final VoidCallback? onReconnect;
 
   @override
   Widget build(BuildContext context) {
@@ -68,6 +71,7 @@ class ConnectionLostBanner extends StatelessWidget {
             Icon(Icons.link_off, color: colors.danger),
             const SizedBox(width: 12),
             Expanded(child: Text(message, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: colors.text))),
+            if (onReconnect != null) TextButton(onPressed: onReconnect, child: const Text('Reconnect')),
           ],
         ),
       ),

@@ -6,8 +6,9 @@ import '../../app/theme.dart';
 import '../../sessions/session_manager.dart';
 import '../../src/rust/api/ssh_types.dart';
 import '../common/widgets.dart';
-import '../desktop/desktop_screen.dart';
+import '../computers/computer_screen.dart';
 import '../files/files_screen.dart';
+import '../hosts/host_connector.dart';
 import '../terminal/terminal_screen.dart';
 import '../tunnels/tunnels_screen.dart';
 import 'broadcast_sheet.dart';
@@ -55,7 +56,7 @@ class SessionsScreen extends StatelessWidget {
               icon: Icons.terminal,
               title: 'Nothing open',
               message:
-                  'Connect to a computer or server from Home. Its terminals, file browser and tunnels show up here '
+                  'Open a computer or server on Home. Its terminals, file browser and tunnels show up here '
                   'and keep running while you switch screens.',
             );
           }
@@ -184,26 +185,36 @@ class _SessionCard extends StatelessWidget {
             Wrap(
               spacing: 4,
               children: [
+                if (!connected && !session.reconnecting)
+                  TextButton.icon(
+                    onPressed: () => HostConnector.reconnect(context, session),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Reconnect'),
+                  ),
                 TextButton.icon(
                   onPressed: () => TerminalScreen.openNew(context, session),
                   icon: const Icon(Icons.add),
                   label: const Text('Terminal'),
                 ),
-                TextButton.icon(
-                  onPressed: () => DesktopScreen.open(context, session),
-                  icon: const Icon(Icons.desktop_windows_outlined),
-                  label: const Text('Desktop'),
-                ),
-                TextButton.icon(
-                  onPressed: () => _open(context, FilesScreen(session: session)),
-                  icon: const AppIcon(AppIcons.folder),
-                  label: const Text('Files'),
-                ),
-                TextButton.icon(
-                  onPressed: () => _open(context, TunnelsScreen(host: session.host)),
-                  icon: const Icon(Icons.swap_horiz),
-                  label: const Text('Tunnels'),
-                ),
+                // A computer's desktop, files and the rest are on its page.
+                if (session.host.computer)
+                  TextButton.icon(
+                    onPressed: () => ComputerScreen.open(context, session.host),
+                    icon: const Icon(Icons.computer_outlined),
+                    label: const Text('Computer page'),
+                  )
+                else ...[
+                  TextButton.icon(
+                    onPressed: () => _open(context, FilesScreen(session: session)),
+                    icon: const AppIcon(AppIcons.folder),
+                    label: const Text('Files'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _open(context, TunnelsScreen(host: session.host)),
+                    icon: const Icon(Icons.swap_horiz),
+                    label: const Text('Tunnels'),
+                  ),
+                ],
                 TextButton.icon(
                   onPressed: () => _disconnect(context),
                   style: TextButton.styleFrom(foregroundColor: colors.danger),

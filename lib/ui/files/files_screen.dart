@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_scope.dart';
 import '../../sessions/session_manager.dart';
 import '../common/widgets.dart';
+import '../hosts/host_connector.dart';
 import 'file_actions.dart';
 import 'files_widgets.dart';
 import 'folder_browser.dart';
@@ -44,6 +45,14 @@ class _FilesScreenState extends State<FilesScreen> {
     super.initState();
     _browser.start(at: widget.initialPath);
     _finished = _queue.finished.listen(_transferEnded);
+  }
+
+  /// Connects again and reopens the same folder on the new connection.
+  Future<void> _reconnect() async {
+    final navigator = Navigator.of(context);
+    final live = await HostConnector.reconnect(context, widget.session);
+    if (live == null || !mounted) return;
+    navigator.pushReplacement(MaterialPageRoute<void>(builder: (_) => FilesScreen(session: live, initialPath: _browser.path)));
   }
 
   @override
@@ -126,7 +135,7 @@ class _FilesScreenState extends State<FilesScreen> {
             child: FilesWidth(
               child: Column(
                 children: [
-                  if (!connected) const ConnectionLostBanner(),
+                  if (!connected) ConnectionLostBanner(onReconnect: _reconnect),
                   Expanded(child: _FilesBody(session: widget.session, browser: _browser, actions: actions, connected: connected)),
                 ],
               ),

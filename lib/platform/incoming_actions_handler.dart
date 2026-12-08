@@ -7,6 +7,7 @@ import '../companion/companion_scope.dart';
 import '../ui/common/widgets.dart';
 import '../ui/companion/inbox_sheet.dart';
 import '../ui/companion/live_sessions_screen.dart';
+import '../ui/computers/computer_screen.dart';
 import '../ui/hosts/host_connector.dart';
 import '../ui/share/share_upload_screen.dart';
 import 'incoming_actions.dart';
@@ -57,10 +58,11 @@ class _IncomingActionsHandlerState extends State<IncomingActionsHandler> {
       case ConnectAction(:final hostId):
         final host = AppScope.store(context).host(hostId);
         if (host == null) {
-          Toast.show(context, 'That host is no longer saved in Multiplex.');
+          Toast.show(context, 'That computer or server is no longer saved in Multiplex.');
           return;
         }
-        await HostConnector.openTerminal(context, host);
+        // A computer opens its page, as everywhere else; a server its terminal.
+        host.computer ? await ComputerScreen.open(context, host) : await HostConnector.openTerminal(context, host);
       case ShareAction(:final files, :final text, :final targetHostId):
         await ShareUploadScreen.open(context, files, text: text, sendTo: targetHostId);
       case ShareFailedAction():

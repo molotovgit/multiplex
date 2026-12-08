@@ -184,7 +184,8 @@ void main() {
       ssh.connected = false;
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle(); // The upload button animates away.
-      expect(find.textContaining('connection to this server closed'), findsOneWidget);
+      expect(find.text('The connection closed.'), findsOneWidget);
+      expect(find.text('Reconnect'), findsOneWidget);
       expect(find.text('Upload files'), findsNothing);
       expect(find.byTooltip('More actions for notes.txt'), findsNothing);
       manager.dispose();

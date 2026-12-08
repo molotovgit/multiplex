@@ -16,6 +16,14 @@ import '../terminal/terminal_screen.dart';
 abstract final class HostConnector {
   static ConnectPrompter prompterFor(BuildContext context) => DialogPrompter(context);
 
+  /// Drops [old] and connects to its computer or server again. Returns
+  /// the new connection, or null as [connect] does.
+  static Future<LiveSession?> reconnect(BuildContext context, LiveSession old) async {
+    await AppScope.sessions(context).disconnect(old);
+    if (!context.mounted) return null;
+    return connect(context, old.host);
+  }
+
   /// Connects (or reuses an open connection). Returns null when the user
   /// cancelled or it failed; failures are explained in a dialog.
   static Future<LiveSession?> connect(BuildContext context, Host host) async {
