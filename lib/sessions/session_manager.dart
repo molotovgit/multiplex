@@ -122,7 +122,12 @@ class SessionManager extends ChangeNotifier {
   /// Makes a remote desktop on a session. The desktop screen starts it
   /// once it knows its size.
   DesktopController openDesktop(LiveSession session, DesktopSettings settings) {
-    final desktop = DesktopController(session: session, settings: settings, onConnectionLost: () => connectionLost(session));
+    final desktop = DesktopController(
+      session: session,
+      settings: settings,
+      onConnectionLost: () => connectionLost(session),
+      shareClipboard: () => (_store.host(session.host.id) ?? session.host).shareClipboard,
+    );
     session.desktops.add(desktop);
     notifyListeners();
     return desktop;

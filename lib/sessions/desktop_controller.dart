@@ -44,9 +44,10 @@ enum DesktopPhase { connecting, live, reconnecting, ended }
 /// straight into [textureId]. This class only tracks what the screen
 /// draws on top (cursor, status) and turns gestures into input.
 class DesktopController extends ChangeNotifier with StickyMods implements KeyTarget {
-  DesktopController({required this.session, required DesktopSettings settings, required this.onConnectionLost})
+  DesktopController({required this.session, required DesktopSettings settings, required this.onConnectionLost, bool Function()? shareClipboard})
     // ignore: prefer_initializing_formals
-    : _settings = settings;
+    : _settings = settings,
+      _shareClipboard = shareClipboard ?? (() => session.host.shareClipboard);
 
   static const _video = MethodChannel('multiplex/desktop_video');
 
@@ -58,6 +59,9 @@ class DesktopController extends ChangeNotifier with StickyMods implements KeyTar
 
   DesktopSettings _settings;
   DesktopSettings get settings => _settings;
+
+  /// The computer's own "Share the clipboard", read as it is now.
+  final bool Function() _shareClipboard;
 
   /// Video in its own Android layer (see [DesktopSettings.directVideo]);
   /// fixed for the life of this desktop.
@@ -296,7 +300,8 @@ done
       _end('Remote desktop needs the Android app.');
       return;
     } on TimeoutException {
-      _end('The video layer did not start. Turn off "Direct video" in the menu and try again.');
+      directFailed = true;
+      _end('The video layer did not start.');
       return;
     }
     _video.setMethodCallHandler(_onVideoCall);
@@ -394,7 +399,7 @@ done
         if (!steering) cursor = Offset(x, y);
         _useShape(shapeId);
       case DesktopEvent_Clipboard(:final text):
-        if (_settings.syncClipboard) {
+        if (_shareClipboard()) {
           Clipboard.setData(ClipboardData(text: text));
           copiedFromDesktop.value = text;
         }
@@ -443,6 +448,10 @@ done
     notifyListeners();
     onConnectionLost();
   }
+
+  /// Direct video could not start on this phone; showing the picture the
+  /// other way may work.
+  bool directFailed = false;
 
   void _end(String reason) {
     phase = DesktopPhase.ended;

@@ -4,11 +4,14 @@ import '../../app/theme.dart';
 
 /// Replaces the key bar once the shell has ended.
 class EndedBanner extends StatelessWidget {
-  const EndedBanner({super.key, required this.reason, required this.onReconnect, required this.onClose});
+  const EndedBanner({super.key, required this.reason, required this.onReconnect, required this.onClose, this.fix});
 
   final String reason;
   final VoidCallback onReconnect;
   final VoidCallback onClose;
+
+  /// What would fix it, as a button in place of Reconnect.
+  final (String, VoidCallback)? fix;
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +28,7 @@ class EndedBanner extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(child: Text(reason)),
               TextButton(onPressed: onClose, child: const Text('Close')),
-              FilledButton(onPressed: onReconnect, child: const Text('Reconnect')),
+              if (fix case (final label, final run)) FilledButton(onPressed: run, child: Text(label)) else FilledButton(onPressed: onReconnect, child: const Text('Reconnect')),
             ],
           ),
         ),

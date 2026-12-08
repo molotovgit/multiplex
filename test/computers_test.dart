@@ -56,6 +56,18 @@ void main() {
     expect(find.byType(PairScreen), findsOneWidget);
   });
 
+  testWidgets("typing a saved computer's address opens its page, not a stranger", (tester) async {
+    store.saveHost(_desk);
+    await home(tester);
+    await tester.enterText(find.byType(TextField), 'me@192.168.0.10');
+    await tester.pumpAndSettle();
+    expect(find.text('Saved as Desk'), findsOneWidget);
+    expect(find.text('Save server'), findsNothing);
+    await tester.tap(find.text('Connect to me@192.168.0.10'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ComputerScreen), findsOneWidget);
+  });
+
   testWidgets('computers come first, as cards; servers stay a list below', (tester) async {
     store
       ..saveHost(_server)

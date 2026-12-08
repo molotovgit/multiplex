@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 import '../../app/app_scope.dart';
 import '../../data/models.dart';
 import '../../data/vault_store.dart';
-import '../common/widgets.dart';
+import '../computers/computer_screen.dart';
 import 'host_connector.dart';
+import 'host_editor_screen.dart';
 
 /// An address typed into the search: `[user@]host[:port]`.
 class QuickTarget {
@@ -42,7 +43,17 @@ class QuickConnectTile extends StatelessWidget {
 
   final QuickTarget target;
 
+  /// The saved computer or server at this address, if there is one.
+  Host? _saved(BuildContext context) => AppScope.store(context).hosts
+      .where((h) => h.address == target.host && h.port == target.port && (target.user.isEmpty || h.username == target.user))
+      .firstOrNull;
+
   Future<void> _connect(BuildContext context) async {
+    // A saved one opens as it does from Home, not as a stranger.
+    if (_saved(context) case final saved?) {
+      saved.computer ? await ComputerScreen.open(context, saved) : await HostConnector.openTerminal(context, saved);
+      return;
+    }
     var host = target.toHost();
     if (host.username.isEmpty) {
       final user = await _UserNameDialog.ask(context);
@@ -52,19 +63,18 @@ class QuickConnectTile extends StatelessWidget {
     await HostConnector.openTerminal(context, host);
   }
 
-  void _save(BuildContext context) {
-    AppScope.store(context).saveHost(target.toHost());
-    Toast.show(context, 'Saved ${target.display}');
-  }
+  /// Opens the new server form with the address filled in.
+  void _save(BuildContext context) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => HostEditorScreen(draft: target.toHost())));
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       leading: const SizedBox(width: 44, height: 44, child: Icon(Icons.bolt)),
       title: Text('Connect to ${target.display}'),
-      subtitle: const Text('Without saving it first'),
+      subtitle: Text(_saved(context) == null ? 'Without saving it first' : 'Saved as ${_saved(context)!.title}'),
       onTap: () => _connect(context),
-      trailing: TextButton(onPressed: () => _save(context), child: const Text('Save server')),
+      trailing: _saved(context) == null ? TextButton(onPressed: () => _save(context), child: const Text('Save server')) : null,
     );
   }
 }

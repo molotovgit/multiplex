@@ -59,7 +59,6 @@ class DesktopSettings {
     this.textSize = 1.0,
     this.showStats = false,
     this.haptics = true,
-    this.syncClipboard = true,
     this.warmRadio = true,
     this.directVideo = true,
     this.autoKeyboard = true,
@@ -82,9 +81,6 @@ class DesktopSettings {
   /// Frame rate and delay in a corner.
   final bool showStats;
   final bool haptics;
-
-  /// Text copied on the desktop lands on the phone's clipboard.
-  final bool syncClipboard;
 
   /// A tiny ping every 15 ms keeps the phone's radio from dozing off
   /// between pictures (it otherwise wakes 10-40 ms late on mobile data).
@@ -117,7 +113,6 @@ class DesktopSettings {
     double? textSize,
     bool? showStats,
     bool? haptics,
-    bool? syncClipboard,
     bool? warmRadio,
     bool? directVideo,
     bool? autoKeyboard,
@@ -131,7 +126,6 @@ class DesktopSettings {
     textSize: textSize ?? this.textSize,
     showStats: showStats ?? this.showStats,
     haptics: haptics ?? this.haptics,
-    syncClipboard: syncClipboard ?? this.syncClipboard,
     warmRadio: warmRadio ?? this.warmRadio,
     directVideo: directVideo ?? this.directVideo,
     autoKeyboard: autoKeyboard ?? this.autoKeyboard,
@@ -147,7 +141,6 @@ class DesktopSettings {
     'textSize': textSize,
     'showStats': showStats,
     'haptics': haptics,
-    'syncClipboard': syncClipboard,
     'warmRadio': warmRadio,
     'directVideo': directVideo,
     'autoKeyboard': autoKeyboard,
@@ -167,7 +160,6 @@ class DesktopSettings {
       textSize: size is num ? size.toDouble().clamp(0.5, 2.0) : d.textSize,
       showStats: Json.boolean(j, 'showStats', d.showStats),
       haptics: Json.boolean(j, 'haptics', d.haptics),
-      syncClipboard: Json.boolean(j, 'syncClipboard', d.syncClipboard),
       warmRadio: Json.boolean(j, 'warmRadio', d.warmRadio),
       directVideo: Json.boolean(j, 'directVideo', d.directVideo),
       autoKeyboard: Json.boolean(j, 'autoKeyboard', d.autoKeyboard),

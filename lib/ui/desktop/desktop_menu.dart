@@ -321,14 +321,6 @@ class _DesktopMenuSheetState extends State<_DesktopMenuSheet> {
               value: s.showStats,
               onChanged: (on) => _save(s.copyWith(showStats: on)),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              secondary: const Icon(Icons.content_copy_outlined),
-              title: const Text('Copy to the phone'),
-              subtitle: const Text('Text copied on the desktop lands on the phone\'s clipboard'),
-              value: s.syncClipboard,
-              onChanged: (on) => _save(s.copyWith(syncClipboard: on)),
-            ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(foregroundColor: colors.danger),

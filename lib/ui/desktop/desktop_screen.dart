@@ -62,6 +62,16 @@ class DesktopScreen extends StatefulWidget {
 }
 
 class _DesktopScreenState extends State<DesktopScreen> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  /// Turns direct video off for good and opens the desktop again.
+  Future<void> _withoutDirectVideo() async {
+    final store = AppScope.store(context);
+    DesktopSettings.of(store).copyWith(directVideo: false).saveTo(store);
+    final navigator = Navigator.of(context);
+    final reopen = navigator.context;
+    navigator.pop();
+    await DesktopScreen.open(reopen, widget.session);
+  }
+
   final _viewport = DesktopViewport();
   final _focus = FocusNode(debugLabel: 'desktop keyboard');
   bool _started = false;
@@ -616,7 +626,12 @@ class _DesktopScreenState extends State<DesktopScreen> with WidgetsBindingObserv
                                   onTryNow: () => AppScope.sessions(context).networkBack(),
                                   onStop: () => AppScope.sessions(context).stopReconnecting(widget.session),
                                 ),
-                                'ended' => EndedBanner(reason: c.note, onReconnect: c.restart, onClose: () => Navigator.of(context).maybePop()),
+                                'ended' => EndedBanner(
+                                  reason: c.note,
+                                  onReconnect: c.restart,
+                                  onClose: () => Navigator.of(context).maybePop(),
+                                  fix: c.directFailed ? ('Try without direct video', _withoutDirectVideo) : null,
+                                ),
                                 // Multiplex's keyboard, with the desktop's Super key bar on top.
                                 'keyboard' => _Measured(
                                   onSize: _panelMeasured,
