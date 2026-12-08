@@ -104,6 +104,13 @@ pub struct SessionInfo {
     /// Text the server showed before login (often a legal notice).
     pub banner: Option<String>,
     pub host_key: HostKeyInfo,
+    /// The key exchange algorithm in use, for example
+    /// `mlkem768x25519-sha256` or `curve25519-sha256`.
+    pub kex: String,
+    /// True when `kex` resists a future quantum computer (ML-KEM or
+    /// sntrup hybrids). False means a recording of this session could be
+    /// decrypted later by one.
+    pub post_quantum: bool,
 }
 
 /// Result of running one command without a terminal.

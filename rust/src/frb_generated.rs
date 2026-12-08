@@ -5012,6 +5012,8 @@ impl SseDecode for crate::api::ssh_types::SessionInfo {
         let mut var_via = <Option<String>>::sse_decode(deserializer);
         let mut var_banner = <Option<String>>::sse_decode(deserializer);
         let mut var_hostKey = <crate::api::ssh_types::HostKeyInfo>::sse_decode(deserializer);
+        let mut var_kex = <String>::sse_decode(deserializer);
+        let mut var_postQuantum = <bool>::sse_decode(deserializer);
         return crate::api::ssh_types::SessionInfo {
             host: var_host,
             port: var_port,
@@ -5019,6 +5021,8 @@ impl SseDecode for crate::api::ssh_types::SessionInfo {
             via: var_via,
             banner: var_banner,
             host_key: var_hostKey,
+            kex: var_kex,
+            post_quantum: var_postQuantum,
         };
     }
 }
@@ -6106,6 +6110,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::ssh_types::SessionInfo {
             self.via.into_into_dart().into_dart(),
             self.banner.into_into_dart().into_dart(),
             self.host_key.into_into_dart().into_dart(),
+            self.kex.into_into_dart().into_dart(),
+            self.post_quantum.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7142,6 +7148,8 @@ impl SseEncode for crate::api::ssh_types::SessionInfo {
         <Option<String>>::sse_encode(self.via, serializer);
         <Option<String>>::sse_encode(self.banner, serializer);
         <crate::api::ssh_types::HostKeyInfo>::sse_encode(self.host_key, serializer);
+        <String>::sse_encode(self.kex, serializer);
+        <bool>::sse_encode(self.post_quantum, serializer);
     }
 }
 

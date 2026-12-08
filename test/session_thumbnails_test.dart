@@ -23,6 +23,8 @@ class _InfoSsh extends UpSsh {
         port: 22,
         username: 'root',
         hostKey: HostKeyInfo(algorithm: 'ssh-ed25519', fingerprint: 'SHA256:test', publicKey: 'ssh-ed25519 AAAA test'),
+        kex: 'mlkem768x25519-sha256',
+        postQuantum: true,
       );
 }
 

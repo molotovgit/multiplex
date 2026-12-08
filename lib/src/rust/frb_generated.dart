@@ -3963,8 +3963,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SessionInfo dco_decode_session_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return SessionInfo(
       host: dco_decode_String(arr[0]),
       port: dco_decode_u_16(arr[1]),
@@ -3972,6 +3972,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       via: dco_decode_opt_String(arr[3]),
       banner: dco_decode_opt_String(arr[4]),
       hostKey: dco_decode_host_key_info(arr[5]),
+      kex: dco_decode_String(arr[6]),
+      postQuantum: dco_decode_bool(arr[7]),
     );
   }
 
@@ -5017,6 +5019,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_via = sse_decode_opt_String(deserializer);
     var var_banner = sse_decode_opt_String(deserializer);
     var var_hostKey = sse_decode_host_key_info(deserializer);
+    var var_kex = sse_decode_String(deserializer);
+    var var_postQuantum = sse_decode_bool(deserializer);
     return SessionInfo(
       host: var_host,
       port: var_port,
@@ -5024,6 +5028,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       via: var_via,
       banner: var_banner,
       hostKey: var_hostKey,
+      kex: var_kex,
+      postQuantum: var_postQuantum,
     );
   }
 
@@ -6074,6 +6080,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.via, serializer);
     sse_encode_opt_String(self.banner, serializer);
     sse_encode_host_key_info(self.hostKey, serializer);
+    sse_encode_String(self.kex, serializer);
+    sse_encode_bool(self.postQuantum, serializer);
   }
 
   @protected

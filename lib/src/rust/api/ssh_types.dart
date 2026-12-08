@@ -284,6 +284,15 @@ class SessionInfo {
   final String? banner;
   final HostKeyInfo hostKey;
 
+  /// The key exchange algorithm in use, for example
+  /// `mlkem768x25519-sha256` or `curve25519-sha256`.
+  final String kex;
+
+  /// True when `kex` resists a future quantum computer (ML-KEM or
+  /// sntrup hybrids). False means a recording of this session could be
+  /// decrypted later by one.
+  final bool postQuantum;
+
   const SessionInfo({
     required this.host,
     required this.port,
@@ -291,6 +300,8 @@ class SessionInfo {
     this.via,
     this.banner,
     required this.hostKey,
+    required this.kex,
+    required this.postQuantum,
   });
 
   @override
@@ -300,7 +311,9 @@ class SessionInfo {
       username.hashCode ^
       via.hashCode ^
       banner.hashCode ^
-      hostKey.hashCode;
+      hostKey.hashCode ^
+      kex.hashCode ^
+      postQuantum.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -312,5 +325,7 @@ class SessionInfo {
           username == other.username &&
           via == other.via &&
           banner == other.banner &&
-          hostKey == other.hostKey;
+          hostKey == other.hostKey &&
+          kex == other.kex &&
+          postQuantum == other.postQuantum;
 }

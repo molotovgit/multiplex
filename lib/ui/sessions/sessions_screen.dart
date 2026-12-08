@@ -4,6 +4,7 @@ import '../../app/app_icons.dart';
 import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../sessions/session_manager.dart';
+import '../../src/rust/api/ssh_types.dart';
 import '../common/widgets.dart';
 import '../files/files_screen.dart';
 import '../terminal/terminal_screen.dart';
@@ -74,6 +75,14 @@ class SessionsScreen extends StatelessWidget {
   }
 }
 
+/// How the connection's keys were agreed, for the session details, for
+/// example `Key exchange: mlkem768x25519-sha256 · post-quantum`. Null when
+/// the connection did not report it.
+String? keyExchangeLabel(SessionInfo info) {
+  if (info.kex.isEmpty) return null;
+  return 'Key exchange: ${info.kex}${info.postQuantum ? ' · post-quantum' : ''}';
+}
+
 class _SessionCard extends StatelessWidget {
   const _SessionCard({required this.session});
 
@@ -118,6 +127,8 @@ class _SessionCard extends StatelessWidget {
                         style: text.bodySmall?.copyWith(color: colors.muted),
                         maxLines: 1,
                       ),
+                      if (keyExchangeLabel(info) case final kex?)
+                        MonoText(kex, style: text.bodySmall?.copyWith(color: colors.muted), maxLines: 1),
                     ],
                   ),
                 ),

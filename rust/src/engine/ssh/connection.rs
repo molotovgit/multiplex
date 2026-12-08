@@ -111,7 +111,16 @@ struct OpenHop {
     handle: Handle<ClientHandler>,
     guard: Arc<HostKeyGuard>,
     banner: Option<String>,
+    /// The negotiated key exchange algorithm.
+    kex: String,
 }
+
+/// True for the hybrid key exchanges that stay safe against a future
+/// quantum computer (ML-KEM and Streamlined NTRU Prime hybrids).
+pub fn is_post_quantum_kex(name: &str) -> bool {
+    name.starts_with("mlkem") || name.starts_with("sntrup")
+}
+
 
 /// Builds [`Connection`]s from [`ConnectOptions`].
 pub struct Connector;
@@ -150,7 +159,7 @@ impl Connector {
                     credentials: &j.credentials,
                     trusted: &j.trusted_host_keys,
                     agent: None,
-                };
+                        };
                 // The jump host never forwards ports for us, so it gets its
                 // own empty router.
                 let jump_open = Self::open_direct(config.clone(), &jump_hop, Arc::default()).await?;
@@ -170,6 +179,8 @@ impl Connector {
                 fingerprint: String::new(),
                 public_key: String::new(),
             }),
+            post_quantum: is_post_quantum_kex(&opened.kex),
+            kex: opened.kex,
         };
         Ok(Connection { handle: opened.handle, jump, forwards, info, forward_agent })
     }
@@ -191,10 +202,11 @@ impl Connector {
         let guard = Arc::new(HostKeyGuard::new(hop.trusted));
         let banner = Arc::new(Mutex::new(None));
         let handler = ClientHandler::new(guard.clone(), forwards, banner.clone()).with_agent(hop.agent.clone());
+        let kex = handler.kex_slot();
         let handle = client::connect(config, (hop.host, hop.port), handler)
             .await
             .map_err(|err| Self::classify(err, hop, &guard))?;
-        Self::finish(handle, hop, guard, banner).await
+        Self::finish(handle, hop, guard, banner, kex).await
     }
 
     /// SSH connection carried inside a channel of the jump host.
@@ -215,10 +227,11 @@ impl Connector {
         let guard = Arc::new(HostKeyGuard::new(hop.trusted));
         let banner = Arc::new(Mutex::new(None));
         let handler = ClientHandler::new(guard.clone(), forwards, banner.clone()).with_agent(hop.agent.clone());
+        let kex = handler.kex_slot();
         let handle = client::connect_stream(config, channel.into_stream(), handler)
             .await
             .map_err(|err| Self::classify(err, hop, &guard))?;
-        Self::finish(handle, hop, guard, banner).await
+        Self::finish(handle, hop, guard, banner, kex).await
     }
 
     async fn finish(
@@ -226,12 +239,16 @@ impl Connector {
         hop: &Hop<'_>,
         guard: Arc<HostKeyGuard>,
         banner: Arc<Mutex<Option<String>>>,
+        kex: Arc<Mutex<Option<String>>>,
     ) -> Result<OpenHop, ConnectError> {
         Authenticator::new(&mut handle, hop.host, hop.username)
             .login(hop.credentials)
             .await?;
         let banner = banner.lock().expect("banner lock").take();
-        Ok(OpenHop { handle, guard, banner })
+        // `connect` only returns once the first key exchange finished, so
+        // the name is always there by now.
+        let kex = kex.lock().expect("kex lock").clone().unwrap_or_default();
+        Ok(OpenHop { handle, guard, banner, kex })
     }
 
     /// Turns a low-level failure into something the user can act on.
@@ -256,6 +273,9 @@ impl Connector {
         }
     }
 
+    /// Algorithm preferences stay russh's defaults on purpose: they offer
+    /// `mlkem768x25519-sha256` (post-quantum) first and fall back to
+    /// classic curve25519 for servers without it.
     fn config(keepalive_secs: u32) -> client::Config {
         client::Config {
             client_id: SshId::Standard(Cow::Borrowed(Self::CLIENT_ID)),
