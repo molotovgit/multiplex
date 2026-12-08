@@ -17,6 +17,7 @@ import 'package:multiplex/companion/companion_agent.dart';
 import 'package:multiplex/companion/companion_scope.dart';
 import 'package:multiplex/companion/companion_service.dart';
 import 'package:multiplex/companion/companion_settings.dart';
+import 'package:multiplex/companion/github_sign_in.dart';
 import 'package:multiplex/companion/live_sessions.dart';
 import 'package:multiplex/companion/memory_history.dart';
 import 'package:multiplex/data/models.dart';
@@ -29,6 +30,7 @@ import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
 import 'package:multiplex/ui/companion/companion_screen.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
+import 'package:multiplex/ui/companion/github_sign_in_dialog.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
 import 'package:multiplex/ui/companion/memory_history_screen.dart';
@@ -406,6 +408,39 @@ void main() {
       'c02-memory-setup-server',
       MemorySetupScreen(keys: _Keys(), firstRun: true),
       act: () => tester.tap(find.text('Your server')),
+    );
+  });
+
+  testWidgets('memory setup · GitHub code', (tester) async {
+    store.updateCompanion(const CompanionSettings());
+    final signIn = GitHubSignIn(
+      send: (method, uri, {token, form, json}) async => (
+        status: 200,
+        json: <String, dynamic>{
+          'device_code': 'd',
+          'user_code': '5938-4693',
+          'verification_uri': 'https://github.com/login/device',
+          'interval': 5,
+          'expires_in': 900,
+        },
+      ),
+      wait: (_) => Completer<void>().future,
+    );
+    await shot(
+      tester,
+      'c24-memory-setup-github-code',
+      MemorySetupScreen(keys: _Keys(), firstRun: true),
+      act: () async {
+        unawaited(
+          showDialog<void>(
+            context: tester.element(find.byType(MemorySetupScreen)),
+            builder: (_) => TickerMode(
+              enabled: false,
+              child: GitHubSignInDialog(publicKey: 'ssh-ed25519 AAAA', signIn: signIn),
+            ),
+          ),
+        );
+      },
     );
   });
 
