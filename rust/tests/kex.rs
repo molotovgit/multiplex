@@ -129,10 +129,10 @@ async fn a_classic_only_server_still_connects_and_says_so() {
 }
 
 /// What OpenSSH 9.6 (Ubuntu 24.04) offers: its only post-quantum method is
-/// sntrup761, which russh does not implement, so the session falls back to
-/// classic curve25519.
+/// sntrup761, which the client also offers (after mlkem768x25519), so the
+/// session is still post-quantum rather than falling back to curve25519.
 #[tokio::test]
-async fn an_sntrup_only_post_quantum_server_falls_back_to_curve25519() {
+async fn an_sntrup_only_post_quantum_server_negotiates_sntrup761x25519() {
     let Some(server) = Sshd::start(Some(
         "sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org,diffie-hellman-group14-sha256",
     ))
@@ -141,6 +141,24 @@ async fn an_sntrup_only_post_quantum_server_falls_back_to_curve25519() {
         return;
     };
     let info = server.connect().await;
-    assert_eq!(info.kex, "curve25519-sha256");
-    assert!(!info.post_quantum);
+    assert!(
+        info.kex == "sntrup761x25519-sha512" || info.kex == "sntrup761x25519-sha512@openssh.com",
+        "negotiated {}",
+        info.kex
+    );
+    eprintln!("sntrup-only server negotiated {}", info.kex);
+    assert!(info.post_quantum);
+}
+
+/// The client offers ML-KEM first, then sntrup761, then classic curve25519;
+/// a feature lost from Cargo.toml would silently drop a post-quantum method.
+#[test]
+fn the_client_offers_mlkem_then_sntrup_then_curve25519() {
+    let preferred = russh::Preferred::default();
+    let offered: Vec<&str> = preferred.kex.iter().map(|name| name.as_ref()).collect();
+    assert_eq!(
+        offered[..4],
+        ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com", "curve25519-sha256"],
+        "offered {offered:?}"
+    );
 }
