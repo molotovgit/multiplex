@@ -241,9 +241,8 @@ void main() {
       expect(find.textContaining('Your AI needs you'), findsNothing);
       await watch(tester, [question, permission]);
       expect(find.text('Your AI needs you · 2'), findsOneWidget);
-      // At the top, clear of the keyboard and the Add button at the bottom.
-      final screen = tester.getSize(find.byType(Scaffold).first);
-      expect(tester.getBottomLeft(find.text('Your AI needs you · 2')).dy, lessThan(screen.height / 4));
+      // In the title row, clear of the keyboard and the Add button at the bottom.
+      expect(tester.getBottomLeft(find.text('Your AI needs you · 2')).dy, lessThan(kToolbarHeight));
       expect(find.text('Which database?'), findsNothing);
       await tester.tap(find.text('Your AI needs you · 2'));
       await tester.pumpAndSettle();

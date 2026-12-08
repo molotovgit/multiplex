@@ -722,6 +722,16 @@ void main() {
     );
   });
 
+  testWidgets('AI tab · this phone', (tester) async {
+    pairedByProgram();
+    await shot(
+      tester,
+      'c36-ai-tab-phone',
+      const AiHomeScreen(),
+      act: () => tester.scrollUntilVisible(find.text('Notification sound'), 200, scrollable: find.byType(Scrollable).first),
+    );
+  });
+
   testWidgets('running AIs · none yet', (tester) async {
     final agent = CompanionAgent((c) async => c.endsWith(' live') ? _json({'ok': true, 'sessions': []}) : _omarchy(c));
     await shot(tester, 'c32-running-ais-none', LiveSessionsScreen(agent: agent, machineName: 'omarchy', host: store.host('h1')));

@@ -50,12 +50,15 @@ class InboxPill extends StatelessWidget {
         ValueListenableBuilder(
           valueListenable: InboxSheet.showing,
           builder: (context, sheets, pill) => sheets == 0 && count > 0 ? pill! : const SizedBox.shrink(),
-          // At the top, under the title bar: the bottom has the keyboard
-          // (Multiplex's own is part of the screen) and the Add button.
+          // In the middle of the title row, which titles (on the left) and
+          // actions (on the right) leave free. Not at the bottom: that has
+          // the keyboard (Multiplex's own is part of the screen) and the
+          // Add button.
           child: Positioned(
             left: 0,
             right: 0,
-            top: MediaQuery.paddingOf(context).top + kToolbarHeight + 8,
+            top: MediaQuery.paddingOf(context).top,
+            height: kToolbarHeight,
             child: Center(
               child: Material(
                 color: colors.accent,
@@ -68,15 +71,15 @@ class InboxPill extends StatelessWidget {
                     if (nav != null) InboxSheet.open(nav);
                   },
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.smart_toy_outlined, color: colors.onAccent, size: 20),
-                        const SizedBox(width: 8),
+                        Icon(Icons.smart_toy_outlined, color: colors.onAccent, size: 16),
+                        const SizedBox(width: 6),
                         Text(
                           count == 1 ? 'Your AI needs you' : 'Your AI needs you · $count',
-                          style: TextStyle(color: colors.onAccent, fontWeight: FontWeight.w600),
+                          style: TextStyle(color: colors.onAccent, fontSize: 13, fontWeight: FontWeight.w600),
                         ),
                       ],
                     ),
