@@ -7,6 +7,10 @@ use crate::engine::keys::KeyFactory;
 pub enum KeyKind {
     /// Modern default: small, fast and secure.
     Ed25519,
+    /// Post-quantum: ML-DSA-44 paired with Ed25519 (`ssh-mldsa44-ed25519`).
+    /// Safe against a future quantum computer as long as either half holds;
+    /// needs OpenSSH 10 or newer on the server.
+    MlDsa44Ed25519,
     EcdsaP256,
     /// For old servers that only accept RSA.
     Rsa3072,

@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`
 
 /// Creates a new key pair. Runs off the UI thread because RSA keys take a
 /// moment to generate.
@@ -44,6 +44,11 @@ String publicKeyFingerprint({required String publicOpenssh}) => RustLib
 enum KeyKind {
   /// Modern default: small, fast and secure.
   ed25519,
+
+  /// Post-quantum: ML-DSA-44 paired with Ed25519 (`ssh-mldsa44-ed25519`).
+  /// Safe against a future quantum computer as long as either half holds;
+  /// needs OpenSSH 10 or newer on the server.
+  mlDsa44Ed25519,
   ecdsaP256,
 
   /// For old servers that only accept RSA.

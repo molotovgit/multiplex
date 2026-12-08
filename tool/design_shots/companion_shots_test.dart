@@ -40,6 +40,7 @@ import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
 import 'package:multiplex/ui/companion/shared_memory_screen.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
+import 'package:multiplex/ui/keys/key_creator_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
 import 'package:multiplex/ui/settings/settings_screen.dart';
 
@@ -409,6 +410,10 @@ void main() {
       MemorySetupScreen(keys: _Keys(), firstRun: true),
       act: () => tester.tap(find.text('Your server')),
     );
+  });
+
+  testWidgets('new key · post-quantum offered', (tester) async {
+    await shot(tester, 'c25-key-creator', const KeyCreatorScreen(tools: NativeKeyTools()));
   });
 
   testWidgets('memory setup · GitHub code', (tester) async {

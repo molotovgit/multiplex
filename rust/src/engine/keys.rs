@@ -34,6 +34,7 @@ impl KeyFactory {
         let mut rng = rand::rng();
         let mut key = match kind {
             KeyKind::Ed25519 => PrivateKey::random(&mut rng, Algorithm::Ed25519),
+            KeyKind::MlDsa44Ed25519 => PrivateKey::random(&mut rng, Algorithm::MlDsa44Ed25519),
             KeyKind::EcdsaP256 => PrivateKey::random(
                 &mut rng,
                 Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 },
@@ -177,6 +178,37 @@ mod tests {
         let pair = KeyFactory::generate(KeyKind::Rsa3072, "rsa", None).unwrap();
         assert!(pair.public_openssh.starts_with("ssh-rsa "));
         KeyFactory::inspect(&pair.private_pem, None).unwrap();
+    }
+
+    #[test]
+    fn makes_post_quantum_keys_openssh_reads() {
+        let pair = KeyFactory::generate(KeyKind::MlDsa44Ed25519, "pq", Some("secret")).unwrap();
+        assert!(pair.public_openssh.starts_with("ssh-mldsa44-ed25519 "));
+        assert_eq!(pair.algorithm, "ssh-mldsa44-ed25519");
+        let key = KeyFactory::decode(&pair.private_pem, Some("secret")).unwrap();
+        assert_eq!(key.fingerprint(HashAlg::Sha256).to_string(), pair.fingerprint);
+        // Where OpenSSH 10 is installed, it must read the same key back.
+        let dir = std::env::temp_dir().join(format!("mpx-pq-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("id");
+        std::fs::write(&file, &pair.private_pem).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&file, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600)).unwrap();
+        let openssh_has_it = std::process::Command::new("ssh")
+            .args(["-Q", "key"])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("ssh-mldsa44-ed25519"));
+        if openssh_has_it {
+            let out = std::process::Command::new("ssh-keygen")
+                .args(["-y", "-P", "secret", "-f"])
+                .arg(&file)
+                .output()
+                .unwrap();
+            let public = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(pair.public_openssh.starts_with(public.trim()), "{public}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

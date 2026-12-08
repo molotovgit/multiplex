@@ -37,6 +37,9 @@ russh = { version = "0.66", default-features = false, features = [
     "cipher-aes-ctr",
     "key-rsa",
     "key-ecdsa",
+    # ssh-mldsa44-ed25519: post-quantum (ML-DSA-44) paired with Ed25519, as
+    # OpenSSH 10 offers it.
+    "key-mldsa",
     "key-encryption",
     "hash-sha1",
 ] }

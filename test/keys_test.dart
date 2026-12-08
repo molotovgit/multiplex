@@ -158,6 +158,7 @@ void main() {
 
   test('algorithm names are shown the way people know them', () {
     expect(KeyAlgorithms.label('ssh-ed25519'), 'Ed25519');
+    expect(KeyAlgorithms.label('ssh-mldsa44-ed25519'), 'Post-quantum (ML-DSA-44 + Ed25519)');
     expect(KeyAlgorithms.label('ecdsa-sha2-nistp256'), 'ECDSA P-256');
     expect(KeyAlgorithms.label('rsa-sha2-512'), 'RSA');
     expect(KeyAlgorithms.label('something-new'), 'something-new');
@@ -214,6 +215,28 @@ void main() {
     expect(tools.kind, KeyKind.rsa4096);
     expect(tools.comment, 'Laptop@multiplex');
     expect(tools.passphrase, 'pw');
+    await app.finish();
+  });
+
+  testWidgets('a post-quantum key can be made', (tester) async {
+    final tools = FakeKeyTools();
+    final app = await Harness.pump(
+      tester,
+      () => Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(onPressed: () => KeyCreator.open(context, tools: tools), child: const Text('Open')),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Name'), 'Quantum');
+    expect(find.textContaining('Needs OpenSSH 10'), findsOneWidget);
+    await tester.tap(find.text('Post-quantum'));
+    await tester.tap(find.text('Generate key'));
+    await tester.pumpAndSettle();
+    expect(tools.kind, KeyKind.mlDsa44Ed25519);
+    expect(app.store.keys.single.name, 'Quantum');
     await app.finish();
   });
 

@@ -9699,9 +9699,10 @@ impl SseDecode for crate::api::keys::KeyKind {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::keys::KeyKind::Ed25519,
-            1 => crate::api::keys::KeyKind::EcdsaP256,
-            2 => crate::api::keys::KeyKind::Rsa3072,
-            3 => crate::api::keys::KeyKind::Rsa4096,
+            1 => crate::api::keys::KeyKind::MlDsa44Ed25519,
+            2 => crate::api::keys::KeyKind::EcdsaP256,
+            3 => crate::api::keys::KeyKind::Rsa3072,
+            4 => crate::api::keys::KeyKind::Rsa4096,
             _ => unreachable!("Invalid variant for KeyKind: {}", inner),
         };
     }
@@ -12105,9 +12106,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::keys::KeyKind {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::Ed25519 => 0.into_dart(),
-            Self::EcdsaP256 => 1.into_dart(),
-            Self::Rsa3072 => 2.into_dart(),
-            Self::Rsa4096 => 3.into_dart(),
+            Self::MlDsa44Ed25519 => 1.into_dart(),
+            Self::EcdsaP256 => 2.into_dart(),
+            Self::Rsa3072 => 3.into_dart(),
+            Self::Rsa4096 => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -13842,9 +13844,10 @@ impl SseEncode for crate::api::keys::KeyKind {
         <i32>::sse_encode(
             match self {
                 crate::api::keys::KeyKind::Ed25519 => 0,
-                crate::api::keys::KeyKind::EcdsaP256 => 1,
-                crate::api::keys::KeyKind::Rsa3072 => 2,
-                crate::api::keys::KeyKind::Rsa4096 => 3,
+                crate::api::keys::KeyKind::MlDsa44Ed25519 => 1,
+                crate::api::keys::KeyKind::EcdsaP256 => 2,
+                crate::api::keys::KeyKind::Rsa3072 => 3,
+                crate::api::keys::KeyKind::Rsa4096 => 4,
                 _ => {
                     unimplemented!("");
                 }

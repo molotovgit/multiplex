@@ -163,3 +163,40 @@ fn the_client_offers_mlkem_then_sntrup_then_curve25519() {
         "offered {offered:?}"
     );
 }
+
+/// A post-quantum key made by the app (ML-DSA-44 with Ed25519) logs in to
+/// OpenSSH 10, which accepts `ssh-mldsa44-ed25519` keys by default.
+#[tokio::test]
+async fn a_post_quantum_key_logs_in() {
+    use multiplex_core::api::keys::KeyKind;
+    use multiplex_core::engine::keys::KeyFactory;
+
+    let Some(server) = Sshd::start(None).await else {
+        return;
+    };
+    let accepts = Command::new("ssh")
+        .args(["-Q", "key"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("ssh-mldsa44-ed25519"))
+        .unwrap_or(false);
+    if !accepts {
+        eprintln!("post-quantum key test skipped: this OpenSSH has no ssh-mldsa44-ed25519");
+        return;
+    }
+    let pair = KeyFactory::generate(KeyKind::MlDsa44Ed25519, "pq", None).unwrap();
+    std::fs::write(server.dir.path().join("authorized_keys"), &pair.public_openssh).unwrap();
+    let fingerprint = pair.fingerprint.clone();
+    let mut options = server.options();
+    options.credentials.private_key = Some(pair.private_pem);
+    let conn = Connector::connect(options).await.unwrap_or_else(|err| {
+        let log = std::fs::read_to_string(server.dir.path().join("log")).unwrap_or_default();
+        panic!("post-quantum login failed: {err:?}\nsshd log:\n{log}")
+    });
+    conn.disconnect().await;
+    let log = std::fs::read_to_string(server.dir.path().join("log")).unwrap_or_default();
+    let accepted = log
+        .lines()
+        .find(|l| l.contains("Accepted publickey"))
+        .unwrap_or_default();
+    assert!(accepted.contains(&fingerprint), "not the post-quantum key:\n{log}");
+}
