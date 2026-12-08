@@ -417,10 +417,15 @@ void main() {
       expect(find.text('Saved and synced'), findsOneWidget);
     });
 
-    testWidgets('shared memory says when no computer is connected', (tester) async {
+    testWidgets('shared memory offers to connect when no computer is', (tester) async {
+      store.saveHost(const Host(id: 'pc', label: 'desk', address: 'pc', username: 'me'));
+      store.updateCompanion(store.companion.withMachine('pc'));
       await show(tester, const SharedMemoryScreen());
-      expect(find.text('No computer is connected'), findsOneWidget);
+      expect(find.text('Connect to a computer'), findsOneWidget);
+      expect(find.text('Connect to desk'), findsOneWidget);
       expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Save')).onPressed, isNull);
+      // Let the store's delayed save run.
+      await tester.pump(const Duration(seconds: 1));
     });
 
     testWidgets('shared memory shows the computer\'s refusal', (tester) async {

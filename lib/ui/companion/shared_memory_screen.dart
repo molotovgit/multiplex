@@ -4,7 +4,9 @@ import '../../app/app_scope.dart';
 import '../../app/terminal_fonts.dart';
 import '../../companion/companion_agent.dart';
 import '../../companion/companion_scope.dart';
+import '../../data/models.dart';
 import '../common/widgets.dart';
+import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
 
 /// The shared memory: notes every AI tool reads on every computer. Read and
@@ -44,6 +46,14 @@ class _SharedMemoryScreenState extends State<SharedMemoryScreen> {
   void dispose() {
     _box.dispose();
     super.dispose();
+  }
+
+  /// Connects to [host], then reads the shared memory through it.
+  Future<void> _connect(Host host) async {
+    final session = await HostConnector.connect(context, host);
+    if (session == null || !mounted) return;
+    setState(() => _loading = true);
+    await _load();
   }
 
   Future<void> _load() async {
@@ -111,17 +121,28 @@ class _SharedMemoryScreenState extends State<SharedMemoryScreen> {
                     children: [
                       const HelpText(
                         'Notes every AI tool reads. They are put into each AI tool\'s instruction file on every '
-                        'companion computer when it syncs. Leave it empty to stop sharing.',
+                        'computer with AI when it syncs. Leave it empty to stop sharing.',
                       ),
                       if (agent == null) ...[
                         const SizedBox(height: 12),
                         const NoticeBox(
-                          tone: NoticeTone.error,
-                          title: 'No computer is connected',
-                          text:
-                              'Shared memory is read and saved through a companion computer. Open one of your '
-                              'computers on the AI tab, then come back.',
+                          tone: NoticeTone.info,
+                          title: 'Connect to a computer',
+                          text: 'Shared memory is read and saved through one of your computers with AI.',
                         ),
+                        const SizedBox(height: 12),
+                        for (final host in [
+                          for (final h in AppScope.watch(context).hosts)
+                            if (AppScope.watch(context).companion.isMachine(h.id)) h,
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: FilledButton.tonalIcon(
+                              onPressed: () => _connect(host),
+                              icon: const Icon(Icons.computer_outlined),
+                              label: Text('Connect to ${host.title}'),
+                            ),
+                          ),
                       ] else ...[
                         if (_saving) ...[const SizedBox(height: 12), BusyNote('Saving and syncing through $_through…')],
                         if (_error != null) ...[
