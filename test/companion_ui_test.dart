@@ -76,6 +76,20 @@ class _Computer {
       ExecOutput(stdout: jsonEncode(json), stderr: '', exitCode: 0, truncated: false);
 }
 
+/// Counts how often the settings were handed to the computers.
+class _Pushing extends CompanionService {
+  _Pushing(super.store, super.sessions)
+    : super(notify: (_, _) async {}, retryDelay: Duration.zero, pollGap: Duration.zero);
+
+  int pushed = 0;
+
+  @override
+  Future<int> pushSettings() async {
+    pushed++;
+    return 0;
+  }
+}
+
 void main() {
   late VaultStore store;
   late SessionManager sessions;
@@ -150,6 +164,22 @@ void main() {
       expect(saved.syncKeyId, store.keys.single.id);
       expect(saved.syncSessions, isFalse);
       expect(saved.remoteUrl(null), 'git@github.com:me/claude-memory.git');
+    });
+
+    testWidgets('computers set up before the backup are told where it is', (tester) async {
+      final pushing = _Pushing(store, sessions);
+      companion.dispose();
+      companion = pushing;
+      store.updateCompanion(store.companion.withMachine('h1'));
+      await show(tester, MemorySetupScreen(keys: _Keys()));
+      await tester.enterText(find.byType(TextField).first, 'me/claude-memory');
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done'));
+      await tester.pump();
+      expect(pushing.pushed, 1);
+      expect(find.text('Memory backup is set. Your computers start syncing now.'), findsOneWidget);
+      await tester.pumpAndSettle();
     });
 
     testWidgets('first run: "Not now" lets the user in and does not ask again', (tester) async {
@@ -446,7 +476,12 @@ void main() {
     });
 
     testWidgets('Settings only points to the AI tab', (tester) async {
-      await show(tester, Scaffold(body: ListView(children: [CompanionSettingsSection(settings: store.companion)])));
+      await show(
+        tester,
+        Scaffold(
+          body: ListView(children: [CompanionSettingsSection(settings: store.companion)]),
+        ),
+      );
       expect(find.text('Memory, computers and answers'), findsOneWidget);
       expect(find.textContaining('Memory backup not set up'), findsOneWidget);
       expect(find.text('Sync memory'), findsNothing);

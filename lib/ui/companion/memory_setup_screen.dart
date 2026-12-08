@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -145,10 +147,18 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
 
   void _finish({bool skip = false}) {
     _store.updateCompanion(skip ? _store.companion.copyWith(onboarded: true) : _draft.copyWith(onboarded: true));
+    final companion = CompanionScope.read(context);
     Navigator.of(context).pop();
-    if (!skip) {
-      Toast.show(context, 'Memory backup is set. Now add a computer on the AI tab.');
-    }
+    if (skip) return;
+    // Computers set up before the backup existed learn where it is now.
+    final computers = _store.companion.machines.isNotEmpty;
+    if (computers) unawaited(companion?.pushSettings());
+    Toast.show(
+      context,
+      computers
+          ? 'Memory backup is set. Your computers start syncing now.'
+          : 'Memory backup is set. Now add a computer on the AI tab.',
+    );
   }
 
   @override
