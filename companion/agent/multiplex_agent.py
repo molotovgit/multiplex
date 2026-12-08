@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""multiplex-agent: the Multiplex companion on a computer that runs Claude Code.
+"""multiplex-agent: the Multiplex companion on a computer that runs AI coding tools.
 
 The Multiplex phone app installs this file over SSH on every machine the user
-adds. It does four jobs, all driven by the phone or by Claude Code hooks:
+adds. It does four jobs, all driven by the phone or by the tools' own hooks:
 
-* Memory sync. Claude's memory (CLAUDE.md, auto memory, skills, commands,
-  agents...) and, if wanted, session transcripts are kept in a private git
-  "hub" (a GitHub repository or a bare repository on the user's VPS). Every
-  machine pulls when a Claude session starts and pushes when Claude stops, so
-  any machine continues with the same memory. Project folders are stored with
-  the home folder written as "~", so /home/amir/Work/app on one machine and
-  /root/Work/app on another share one memory.
+* Memory sync. The memory of every enabled AI tool (Claude Code, Codex,
+  Gemini CLI, opencode, Qwen Code; see TOOLS) and, if wanted, session
+  transcripts are kept in a private git "hub" (a GitHub repository or a bare
+  repository on the user's VPS), each tool under its own folder. One shared
+  memory (shared/MEMORY.md) is mirrored into every tool's global instruction
+  file. Every machine pulls when a session starts and pushes when one stops,
+  so any machine continues with the same memory. Project folders are stored
+  with the home folder written as "~", so /home/amir/Work/app on one machine
+  and /root/Work/app on another share one memory.
 * Relay. When Claude asks a question (AskUserQuestion), wants a permission, or
   sudo wants the root password, the request is put in an inbox the phone
   watches. The phone answers (after a fingerprint for root) and the hook hands
   the answer back to Claude. With no phone watching, nothing changes: Claude
-  asks in the terminal as usual.
+  asks in the terminal as usual. Codex has no such hooks; its turn-complete
+  `notify` tells the phone when it finished (and pushes the memory).
 * Continue work. Lists the sessions of every machine and prepares one so
-  `claude --resume` can carry on here.
+  the tool that ran it (`claude --resume`, `codex resume`) carries on here.
 * Omarchy desktop actions (lock, theme, clipboard, screenshot, volume, media,
   notifications, start the agent with a prompt).
 
@@ -41,9 +44,12 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -51,11 +57,6 @@ VERSION = "1.0.0"
 
 def home() -> Path:
     return Path(os.environ.get("HOME") or os.path.expanduser("~"))
-
-
-def claude_dir() -> Path:
-    custom = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(custom) if custom else home() / ".claude"
 
 
 def base_dir() -> Path:
@@ -176,69 +177,393 @@ def local_path(path: str, home_path: str | None = None) -> str:
 
 
 # ---------------------------------------------------------------------------
+# AI coding tools
+#
+# Every tool the companion knows is one row of TOOLS: where it keeps its
+# files, which of them are memory (synced through the hub under "<id>/"),
+# which are never synced, its global instruction file (which carries the
+# shared memory block), and, only where verified against the real tool, how
+# its sessions are resumed and how it reaches the phone.
+
+# Never synced, wherever they are: credentials, tokens, databases, logs.
+COMMON_NEVER = (
+    ".git",
+    ".DS_Store",
+    ".env",
+    "*.sqlite",
+    "*.sqlite-*",
+    "*.db",
+    "*.log",
+    "auth.json",
+    ".credentials.json",
+    "oauth_creds.json",
+)
+UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
+def read_transcript(path: Path) -> dict:
+    """Claude Code: folder, branch and title of a projects/*/<id>.jsonl."""
+    info = {"cwd": "", "branch": "", "title": "", "remote": ""}
+    with contextlib.suppress(OSError), path.open(errors="replace") as f:
+        for line in f:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict):
+                continue
+            info["cwd"] = info["cwd"] or entry.get("cwd", "")
+            info["branch"] = entry.get("gitBranch") or info["branch"]
+            if entry.get("type") == "summary" and entry.get("summary"):
+                info["title"] = entry["summary"]
+            if not info["title"] and entry.get("type") == "user":
+                msg = entry.get("message", {})
+                content = msg.get("content") if isinstance(msg, dict) else ""
+                if isinstance(content, list):
+                    content = " ".join(
+                        c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"
+                    )
+                if isinstance(content, str) and content.strip() and not content.lstrip().startswith("<"):
+                    info["title"] = short(content, 90)
+    return info
+
+
+def read_codex_session(path: Path) -> dict:
+    """Codex: a sessions/YYYY/MM/DD/rollout-*-<id>.jsonl starts with a
+    session_meta line (id, cwd, git); the user's words are user_message
+    events."""
+    info = {"cwd": "", "branch": "", "title": "", "remote": ""}
+    with contextlib.suppress(OSError), path.open(errors="replace") as f:
+        for line in f:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            payload = entry.get("payload") if isinstance(entry, dict) else None
+            if not isinstance(payload, dict):
+                continue
+            if entry.get("type") == "session_meta":
+                info["cwd"] = payload.get("cwd") or ""
+                git_info = payload.get("git") if isinstance(payload.get("git"), dict) else {}
+                info["branch"] = git_info.get("branch") or ""
+                info["remote"] = git_info.get("repository_url") or ""
+            elif entry.get("type") == "event_msg" and payload.get("type") == "user_message":
+                text = payload.get("message")
+                if isinstance(text, str) and text.strip():
+                    info["title"] = short(text, 90)
+                    break
+    return info
+
+
+@dataclass(frozen=True)
+class Tool:
+    id: str
+    label: str
+    binaries: tuple[str, ...]  # any of these on PATH means installed
+    home: str  # its folder, relative to the home folder
+    instructions: str  # global instruction file in its folder (carries the shared memory)
+    memory: tuple[str, ...]  # globs in its folder; a folder means everything in it
+    never: tuple[str, ...] = ()  # names never synced, on top of COMMON_NEVER
+    home_env: str = ""  # variable that moves its folder
+    transcripts: str = ""  # glob of session files, when a session can be resumed elsewhere
+    session_id: str = r".+"  # the session id at the end of a session file's name
+    reader: Callable[[Path], dict] | None = None  # cwd, branch, title, remote of a session file
+    resume: str = ""  # command that continues a session; {id} is quoted
+    relay: str = ""  # "hooks": Claude Code hooks; "notify": Codex's turn-complete notify
+    portable_projects: bool = False  # its projects/<encoded cwd> names carry the home folder
+
+    def dir(self) -> Path:
+        custom = os.environ.get(self.home_env) if self.home_env else ""
+        return Path(custom) if custom else home() / self.home
+
+    def skipped(self, rel: str) -> bool:
+        return any(fnmatchcase(part, pat) for part in rel.split("/") for pat in COMMON_NEVER + self.never)
+
+    def installed(self) -> bool:
+        local_bin = home() / ".local" / "bin"
+        return any(shutil.which(b) or (local_bin / b).exists() for b in self.binaries)
+
+
+TOOLS: dict[str, Tool] = {
+    t.id: t
+    for t in (
+        Tool(
+            "claude",
+            "Claude Code",
+            ("claude",),
+            ".claude",
+            "CLAUDE.md",
+            memory=(
+                "CLAUDE.md",
+                "keybindings.json",
+                "skills",
+                "commands",
+                "agents",
+                "rules",
+                "output-styles",
+                "agent-memory",
+                "workflows",
+                "themes",
+                "projects/*/memory",
+            ),
+            never=("settings.json", "settings.local.json"),
+            home_env="CLAUDE_CONFIG_DIR",
+            transcripts="projects/*/*.jsonl",
+            reader=read_transcript,
+            resume="claude --resume {id}",
+            relay="hooks",
+            portable_projects=True,
+        ),
+        Tool(
+            "codex",
+            "Codex",
+            ("codex",),
+            ".codex",
+            "AGENTS.md",
+            memory=("AGENTS.md", "skills"),
+            # .system: the skills Codex installs itself.
+            never=(".system", "config.toml", "history.jsonl", "installation_id"),
+            home_env="CODEX_HOME",
+            transcripts="sessions/*/*/*/rollout-*.jsonl",
+            session_id=UUID_RE,
+            reader=read_codex_session,
+            resume="codex resume {id}",
+            relay="notify",
+        ),
+        Tool(
+            "gemini",
+            "Gemini CLI",
+            ("gemini",),
+            ".gemini",
+            "GEMINI.md",
+            memory=("GEMINI.md",),
+            never=("settings.json", "google_accounts.json", "installation_id", "tmp"),
+        ),
+        Tool(
+            "opencode",
+            "opencode",
+            ("opencode",),
+            ".config/opencode",
+            "AGENTS.md",
+            memory=("AGENTS.md",),
+            never=("opencode.json", "cli.json"),
+        ),
+        Tool(
+            "qwen",
+            "Qwen Code",
+            ("qwen",),
+            ".qwen",
+            "QWEN.md",
+            memory=("QWEN.md",),
+            never=("settings.json", "installation_id", "tmp"),
+        ),
+    )
+}
+
+
+def default_tools() -> list[str]:
+    """Without a choice in the config: Claude Code (as always) and every other
+    tool that is installed and has been used here."""
+    return [t.id for t in TOOLS.values() if t.id == "claude" or (t.installed() and t.dir().is_dir())]
+
+
+def enabled_tools(cfg: dict) -> list[Tool]:
+    chosen = cfg.get("tools")
+    ids = chosen if isinstance(chosen, list) else default_tools()
+    return [t for t in TOOLS.values() if t.id in ids]
+
+
+def claude_dir() -> Path:
+    return TOOLS["claude"].dir()
+
+
+# ---------------------------------------------------------------------------
 # What is synced
+#
+# A file's path in the hub is "<tool id>/<its path in the tool's folder>",
+# with Claude's project folder names made portable. Sessions metadata lives
+# in sessions/ and the shared memory in shared/MEMORY.md.
 
-# Files and folders under ~/.claude that make up the user's memory and
-# tooling. Machine-specific state (credentials, settings with absolute hook
-# paths, caches, logs) is never synced.
-SYNCED_FILES = ("CLAUDE.md", "keybindings.json")
-SYNCED_DIRS = ("skills", "commands", "agents", "rules", "output-styles", "agent-memory", "workflows", "themes")
-SKIP_NAMES = {".DS_Store", ".git"}
+SHARED_FILE = "shared/MEMORY.md"
 
 
-def is_session_file(rel: str) -> bool:
+def glob_match(rel: str, pattern: str) -> bool:
+    parts, pats = rel.split("/"), pattern.split("/")
+    return len(parts) == len(pats) and all(map(fnmatchcase, parts, pats))
+
+
+def to_hub(tool: Tool, rel: str) -> str:
     parts = rel.split("/")
-    return len(parts) == 3 and parts[0] == "projects" and parts[2].endswith(".jsonl")
+    if tool.portable_projects and parts[0] == "projects" and len(parts) > 1:
+        parts[1] = portable_project(parts[1])
+    return tool.id + "/" + "/".join(parts)
+
+
+def split_hub(path: str) -> tuple[Tool, str] | None:
+    head, _, rel = path.partition("/")
+    tool = TOOLS.get(head)
+    return (tool, rel) if tool and rel else None
+
+
+def hub_to_local(path: str) -> Path:
+    tool, rel = split_hub(path)
+    parts = rel.split("/")
+    if tool.portable_projects and parts[0] == "projects" and len(parts) > 1:
+        parts[1] = local_project(parts[1])
+    return tool.dir().joinpath(*parts)
+
+
+def is_session_file(path: str) -> bool:
+    found = split_hub(path)
+    return bool(found and found[0].transcripts and glob_match(found[1], found[0].transcripts))
+
+
+def is_instructions(path: str) -> bool:
+    found = split_hub(path)
+    return bool(found and found[1] == found[0].instructions)
+
+
+def session_id_of(tool: Tool, path: Path) -> str:
+    m = re.search(f"({tool.session_id})$", path.stem)
+    return m.group(1) if m else ""
 
 
 def local_files(cfg: dict) -> dict[str, Path]:
-    """Synced files on this machine, keyed by their path in the hub."""
-    root = claude_dir()
+    """Synced files on this machine, keyed by their path in the hub. An
+    instruction file holding nothing but the shared memory block is left out."""
     found: dict[str, Path] = {}
+    cutoff = time.time() - int(cfg.get("days", 30)) * 86400
 
-    def add_tree(base: Path, prefix: str) -> None:
-        if not base.is_dir():
+    def add(tool: Tool, root: Path, p: Path) -> None:
+        rel = str(p.relative_to(root)).replace(os.sep, "/")
+        if tool.skipped(rel):
             return
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [d for d in dirnames if d not in SKIP_NAMES]
-            for fn in filenames:
-                if fn in SKIP_NAMES:
-                    continue
-                p = Path(dirpath) / fn
-                if p.is_symlink() or not p.is_file():
-                    continue
-                found[prefix + "/" + str(p.relative_to(base)).replace(os.sep, "/")] = p
+        if rel == tool.instructions and not split_block(file_text(p))[0]:
+            return
+        found[to_hub(tool, rel)] = p
 
-    for name in SYNCED_FILES:
-        p = root / name
-        if p.is_file():
-            found[name] = p
-    for name in SYNCED_DIRS:
-        add_tree(root / name, name)
-    projects = root / "projects"
-    if projects.is_dir():
-        cutoff = time.time() - int(cfg.get("days", 30)) * 86400
-        for proj in sorted(projects.iterdir()):
-            if not proj.is_dir():
-                continue
-            portable = portable_project(proj.name)
-            add_tree(proj / "memory", f"projects/{portable}/memory")
-            if cfg.get("sessions"):
-                for t in proj.glob("*.jsonl"):
-                    if t.is_file() and t.stat().st_mtime >= cutoff:
-                        found[f"projects/{portable}/{t.name}"] = t
+    for tool in enabled_tools(cfg):
+        root = tool.dir()
+        if not root.is_dir():
+            continue
+        for pattern in tool.memory:
+            for base in sorted(root.glob(pattern)):
+                if base.is_file():
+                    add(tool, root, base)
+                    continue
+                for dirpath, dirnames, filenames in os.walk(base):
+                    dirnames[:] = [d for d in dirnames if not tool.skipped(d)]
+                    for fn in filenames:
+                        p = Path(dirpath) / fn
+                        if not p.is_symlink() and p.is_file():
+                            add(tool, root, p)
+        if cfg.get("sessions") and tool.transcripts:
+            for t in root.glob(tool.transcripts):
+                if t.is_file() and t.stat().st_mtime >= cutoff:
+                    add(tool, root, t)
     return found
 
 
-def hub_to_local(rel: str) -> Path:
-    parts = rel.split("/")
-    if parts[0] == "projects" and len(parts) > 1:
-        parts[1] = local_project(parts[1])
-    return claude_dir().joinpath(*parts)
+def wanted_locally(path: str, cfg: dict) -> bool:
+    return bool(cfg.get("sessions")) or not is_session_file(path)
 
 
-def wanted_locally(rel: str, cfg: dict) -> bool:
-    return cfg.get("sessions") or not is_session_file(rel)
+# ---------------------------------------------------------------------------
+# Shared memory: shared/MEMORY.md in the hub, mirrored into every enabled
+# tool's global instruction file between two markers. Only the block is
+# ours; the rest of the file is the tool's own memory and syncs (without the
+# block) under the tool's folder.
+
+BLOCK_START = "<!-- multiplex:shared:start -->"
+BLOCK_END = "<!-- multiplex:shared:end -->"
+BLOCK_RE = re.compile(rf"(?ms)^{re.escape(BLOCK_START)}[ \t]*\n(.*?)^{re.escape(BLOCK_END)}[ \t]*(?:\n|\Z)")
+
+
+def file_text(p: Path) -> str:
+    data = file_bytes(p)
+    return data.decode(errors="replace") if data is not None else ""
+
+
+def norm_text(text: str) -> str:
+    """Text as it is kept: no blank lines around it, one newline at the end."""
+    text = text.strip("\n")
+    return text + "\n" if text.strip() else ""
+
+
+def split_block(text: str) -> tuple[str, str | None]:
+    """(the file without the block, the block's text or None)."""
+    m = BLOCK_RE.search(text)
+    if not m:
+        return text, None
+    before, after = text[: m.start()].rstrip("\n"), text[m.end() :].lstrip("\n")
+    outside = "\n\n".join(p for p in (before, after) if p)
+    if outside and not outside.endswith("\n"):
+        outside += "\n"
+    return outside, norm_text(m.group(1))
+
+
+def with_block(outside: str, shared: str) -> str:
+    block = f"{BLOCK_START}\n{shared}{BLOCK_END}\n"
+    return outside.rstrip("\n") + "\n\n" + block if outside.strip() else block
+
+
+def write_instructions(dst: Path, outside: str, shared: str) -> bool:
+    """Makes `dst` hold `outside` plus, when there is shared memory, the
+    block. A block already in the file stays where it is unless the rest of
+    the file changed. Returns whether the file changed."""
+    current = file_text(dst) if dst.exists() else None
+    cur_out, cur_in = split_block(current or "")
+    if not shared:
+        new = outside
+    elif cur_in is not None and cur_out == outside:
+        m = BLOCK_RE.search(current)
+        new = current[: m.start()] + f"{BLOCK_START}\n{shared}{BLOCK_END}\n" + current[m.end() :]
+    else:
+        new = with_block(outside, shared)
+    if new == (current or ""):
+        return False
+    if not new:
+        dst.unlink()
+        return True
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.name}.mx.tmp")
+    tmp.write_text(new)
+    os.replace(tmp, dst)
+    return True
+
+
+def shared_state_path() -> Path:
+    return state_dir() / "shared.json"
+
+
+def last_shared() -> str | None:
+    """The shared memory as last written into the blocks here."""
+    with contextlib.suppress(OSError, ValueError):
+        return json.loads(shared_state_path().read_text())["text"]
+    return None
+
+
+def edited_shared(cfg: dict) -> str | None:
+    """A block edited here since the last sync: its text, or None. When
+    several tools' blocks were edited, the most recently changed file wins
+    (ties go to the earlier tool in TOOLS)."""
+    base = last_shared()
+    if base is None:
+        base = norm_text(file_text(repo_dir() / SHARED_FILE))
+    edits = []
+    for order, tool in enumerate(enabled_tools(cfg)):
+        p = tool.dir() / tool.instructions
+        inside = split_block(file_text(p))[1] if p.is_file() else None
+        if inside is not None and inside != base:
+            edits.append((p.stat().st_mtime, -order, inside))
+    return max(edits)[2] if edits else None
+
+
+def remove_block(tool: Tool) -> bool:
+    p = tool.dir() / tool.instructions
+    if not p.is_file():
+        return False
+    return write_instructions(p, split_block(file_text(p))[0], "")
 
 
 # ---------------------------------------------------------------------------
@@ -314,8 +639,9 @@ def git(cfg: dict, *args: str, check: bool = True, timeout: int = 60) -> subproc
 
 GITATTRIBUTES = "*.md merge=union\n*.jsonl merge=union\n"
 HUB_README = (
-    "# Claude memory\n\nKept in step by Multiplex (multiplex-agent). Each machine pulls when a\n"
-    "Claude session starts and pushes when Claude stops. Do not put secrets here.\n"
+    "# AI memory\n\nKept in step by Multiplex (multiplex-agent): each AI tool's memory in its own\n"
+    "folder (claude/, codex/, ...), shared/MEMORY.md in every tool's instructions. Each machine\n"
+    "pulls when a session starts and pushes when it stops. Do not put secrets here.\n"
 )
 
 
@@ -361,14 +687,7 @@ def file_bytes(p: Path) -> bytes | None:
 
 
 def copy_if_changed(src: Path, dst: Path) -> bool:
-    data = file_bytes(src)
-    if data is None or file_bytes(dst) == data:
-        return False
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.mx.tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, dst)
-    return True
+    return write_if_changed(file_bytes(src), dst)
 
 
 def manifest_path() -> Path:
@@ -376,20 +695,32 @@ def manifest_path() -> Path:
 
 
 def load_manifest() -> set[str]:
-    with contextlib.suppress(OSError, ValueError):
-        return set(json.loads(manifest_path().read_text()))
+    """Hub paths applied here at the last sync. Agents before 1.1 kept a
+    plain list of paths inside claude/."""
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        data = json.loads(manifest_path().read_text())
+        if isinstance(data, list):
+            return {"claude/" + p for p in data}
+        return set(data["paths"])
     return set()
 
 
 def save_manifest(paths: set[str]) -> None:
-    write_atomic(manifest_path(), json.dumps(sorted(paths)))
+    write_atomic(manifest_path(), json.dumps({"v": 2, "paths": sorted(paths)}))
 
 
-def hub_files() -> set[str]:
-    root = repo_dir() / "claude"
-    if not root.is_dir():
-        return set()
-    return {str(p.relative_to(root)).replace(os.sep, "/") for p in root.rglob("*") if p.is_file()}
+def hub_files(cfg: dict) -> set[str]:
+    """Files in the hub's working tree under the enabled tools' folders."""
+    found = set()
+    for tool in enabled_tools(cfg):
+        root = repo_dir() / tool.id
+        if root.is_dir():
+            found |= {f"{tool.id}/{p.relative_to(root).as_posix()}" for p in root.rglob("*") if p.is_file()}
+    return found
+
+
+def enabled_prefixes(cfg: dict) -> tuple[str, ...]:
+    return tuple(t.id + "/" for t in enabled_tools(cfg))
 
 
 def git_remote_of(cwd: str) -> tuple[str, str]:
@@ -403,22 +734,27 @@ def git_remote_of(cwd: str) -> tuple[str, str]:
     return run("remote", "get-url", "origin"), run("rev-parse", "--abbrev-ref", "HEAD")
 
 
-def write_session_meta(cfg: dict, rel: str, src: Path) -> None:
-    """Next to each synced transcript: which machine, folder and repository it
-    belongs to, so another machine can resume it (and clone the project)."""
-    sid = Path(rel).stem
-    info = read_transcript(src)
+def write_session_meta(cfg: dict, path: str, src: Path) -> None:
+    """Next to each synced transcript: which tool, machine, folder and
+    repository it belongs to, so another machine can resume it (and clone the
+    project)."""
+    tool, rel = split_hub(path)
+    sid = session_id_of(tool, src)
+    if not sid:
+        return
+    info = tool.reader(src)
     cwd = info.get("cwd") or ""
     remote, branch = git_remote_of(cwd) if cwd and os.path.isdir(cwd) else ("", "")
     meta = {
         "id": sid,
+        "tool": tool.id,
         "machine": cfg.get("machine"),
         "cwd": portable_path(cwd) if cwd else "",
-        "remote": remote,
+        "remote": remote or info.get("remote", ""),
         "branch": info.get("branch") or branch,
         "title": info.get("title", ""),
         "updated": int(src.stat().st_mtime),
-        "project": rel.split("/")[1],
+        "project": rel.split("/")[1] if tool.portable_projects else "",
     }
     dst = repo_dir() / "sessions" / f"{sid}.json"
     old = None
@@ -426,6 +762,24 @@ def write_session_meta(cfg: dict, rel: str, src: Path) -> None:
         old = json.loads(dst.read_text())
     if old != meta:
         write_atomic(dst, json.dumps(meta, indent=1) + "\n")
+
+
+def hub_bytes(path: str, src: Path) -> bytes | None:
+    """What a local file puts in the hub: an instruction file without the
+    shared memory block."""
+    if is_instructions(path):
+        return split_block(file_text(src))[0].encode()
+    return file_bytes(src)
+
+
+def write_if_changed(data: bytes | None, dst: Path) -> bool:
+    if data is None or file_bytes(dst) == data:
+        return False
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f".{dst.name}.mx.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, dst)
+    return True
 
 
 def sync_once(cfg: dict, push: bool = True) -> dict:
@@ -436,26 +790,37 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
         git(cfg, "fetch", "-q", "origin", "main", timeout=90)
         if not has_commits(cfg):
             git(cfg, "reset", "-q", "--hard", "origin/main")
-    work = repo_dir() / "claude"
-    manifest = load_manifest()
+    work = repo_dir()
+    prefixes = enabled_prefixes(cfg)
+    # Only the enabled tools' files: a disabled tool's files stay in the hub.
+    manifest = {p for p in load_manifest() if p.startswith(prefixes)}
 
     # 1. What changed here goes into a commit.
     local = local_files(cfg)
     changed = 0
-    for rel, src in local.items():
-        if copy_if_changed(src, work / rel):
+    for path, src in local.items():
+        if write_if_changed(hub_bytes(path, src), work / path):
             changed += 1
-            if is_session_file(rel):
-                write_session_meta(cfg, rel, src)
-    for rel in manifest - set(local):
-        target = work / rel
-        if target.exists() and wanted_locally(rel, cfg):
+            if is_session_file(path):
+                write_session_meta(cfg, path, src)
+    for path in manifest - set(local):
+        target = work / path
+        if target.exists() and wanted_locally(path, cfg):
             # It was here last time and is gone now: deleted on this machine.
             target.unlink()
             changed += 1
-            if is_session_file(rel):
+            if is_session_file(path):
+                sid = session_id_of(split_hub(path)[0], Path(path))
                 with contextlib.suppress(OSError):
-                    (repo_dir() / "sessions" / f"{Path(rel).stem}.json").unlink()
+                    (work / "sessions" / f"{sid}.json").unlink()
+    shared = edited_shared(cfg)
+    if shared is not None:
+        target = work / SHARED_FILE
+        if shared and write_if_changed(shared.encode(), target):
+            changed += 1
+        elif not shared and target.exists():
+            target.unlink()
+            changed += 1
     git(cfg, "add", "-A")
     if git(cfg, "status", "--porcelain").stdout.strip():
         git(cfg, "commit", "-q", "-m", f"Memory from {cfg.get('machine')}")
@@ -477,7 +842,7 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
         after = git(cfg, "rev-parse", "HEAD").stdout.strip()
         if before != after:
             diff = git(cfg, "diff", "--name-only", before, after).stdout.split()
-            result["pulled"] = len([d for d in diff if d.startswith("claude/")])
+            result["pulled"] = len([d for d in diff if d.startswith((*prefixes, "shared/"))])
 
     # 3. Apply the hub to this machine.
     result["applied"], result["deleted"] = apply_hub(cfg, manifest, local)
@@ -494,20 +859,35 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
 
 
 def apply_hub(cfg: dict, manifest: set[str], local: dict[str, Path]) -> tuple[int, int]:
-    """Makes ~/.claude match the hub's working tree: copies what differs and
-    deletes what left the hub since the last sync. Returns (applied, deleted)."""
-    work = repo_dir() / "claude"
-    hub = hub_files()
+    """Makes the enabled tools' folders match the hub's working tree: copies
+    what differs, deletes what left the hub since the last sync, and writes
+    the shared memory into every instruction file. Returns (applied, deleted)."""
+    work = repo_dir()
+    hub = hub_files(cfg)
+    shared = norm_text(file_text(work / SHARED_FILE))
     applied = deleted = 0
-    for rel in hub:
-        if wanted_locally(rel, cfg) and copy_if_changed(work / rel, hub_to_local(rel)):
+    for path in hub:
+        if not is_instructions(path) and wanted_locally(path, cfg) and copy_if_changed(work / path, hub_to_local(path)):
             applied += 1
-    for rel in (manifest & set(local)) - hub:
+    for path in (manifest & set(local)) - hub:
         # Was in the hub last time and is gone now: delete here too.
-        with contextlib.suppress(OSError):
-            hub_to_local(rel).unlink()
-            deleted += 1
-    save_manifest({r for r in hub if wanted_locally(r, cfg)})
+        if not is_instructions(path):
+            with contextlib.suppress(OSError):
+                hub_to_local(path).unlink()
+                deleted += 1
+    for tool in enabled_tools(cfg):
+        path = f"{tool.id}/{tool.instructions}"
+        dst = tool.dir() / tool.instructions
+        if path in hub:
+            outside = file_text(work / path)
+        elif path in manifest and path in local:
+            outside = ""  # deleted on another machine
+        else:
+            outside = split_block(file_text(dst))[0]
+        if write_instructions(dst, outside, shared):
+            applied += 1
+    save_manifest({p for p in hub if wanted_locally(p, cfg)})
+    write_atomic(shared_state_path(), json.dumps({"text": shared}))
     return applied, deleted
 
 
@@ -576,7 +956,13 @@ def sync_locked(cfg: dict, push: bool = True) -> dict:
 # Memory history: every sync is a commit, so old versions can be read back
 # and restored (as a new commit; history is never rewritten).
 
-HISTORY_ROOTS = ("claude", "sessions")  # what sync manages in the hub
+
+def history_roots(cfg: dict) -> tuple[str, ...]:
+    """What sync manages in the hub: the enabled tools' folders, the shared
+    memory and the sessions metadata."""
+    return (*(t.id for t in enabled_tools(cfg)), "shared", "sessions")
+
+
 HUB_NOISE = {"README.md", ".gitattributes"}
 SHOW_CAP = 200 * 1024
 MACHINE_IN_MESSAGE = re.compile(r"^(?:Memory|Restored .+) from (.+)$")
@@ -588,7 +974,7 @@ def check_rev(rev: str) -> str:
     return rev
 
 
-def check_path(path: str) -> str:
+def check_path(path: str, roots: tuple[str, ...]) -> str:
     """A path inside what sync manages, relative and normalized: no "..", no
     leading "/" or "-", nothing git could read as an option."""
     if (
@@ -599,7 +985,7 @@ def check_path(path: str) -> str:
         or "\0" in path
         or posixpath.normpath(path) != path
         or ".." in path.split("/")
-        or path.split("/")[0] not in HISTORY_ROOTS
+        or path.split("/")[0] not in roots
     ):
         raise SyncError("bad path")
     return path
@@ -667,7 +1053,7 @@ def parse_log(raw: str) -> list[dict]:
 
 def cmd_history(cfg: dict, limit: int = 50, path: str | None = None) -> dict:
     if path is not None:
-        check_path(path)
+        check_path(path, history_roots(cfg))
     fetch_quietly(cfg)
     if not history_ready(cfg):
         return {"ok": True, "versions": []}
@@ -703,7 +1089,7 @@ def object_type(cfg: dict, rev: str, path: str) -> str:
 
 def cmd_show(cfg: dict, rev: str, path: str) -> dict:
     check_rev(rev)
-    check_path(path)
+    check_path(path, history_roots(cfg))
     if not history_ready(cfg):
         raise SyncError("There is no memory history on this computer yet.")
     full = resolve_rev(cfg, rev)
@@ -757,13 +1143,13 @@ def cmd_restore(cfg: dict, rev: str, path: str | None = None) -> dict:
         return {"ok": False, "error": "Memory sync is off on this computer; turn it on to restore."}
     check_rev(rev)
     if path is not None:
-        check_path(path)
+        check_path(path, history_roots(cfg))
     with sync_lock(wait=True):
         first = sync_locked(cfg)
         if not first.get("ok"):
             return first
         full = resolve_rev(cfg, rev)
-        paths = (path,) if path is not None else HISTORY_ROOTS
+        paths = (path,) if path is not None else history_roots(cfg)
         try:
             changed = restore_tree(cfg, full, paths)
             if not changed:
@@ -780,7 +1166,8 @@ def cmd_restore(cfg: dict, rev: str, path: str | None = None) -> dict:
             raise
         new = git(cfg, "rev-parse", "HEAD").stdout.strip()
         # Apply before syncing, or the sync would read the old files back in.
-        apply_hub(cfg, load_manifest(), local_files(cfg))
+        prefixes = enabled_prefixes(cfg)
+        apply_hub(cfg, {p for p in load_manifest() if p.startswith(prefixes)}, local_files(cfg))
         second = sync_locked(cfg)
         if not second.get("ok"):
             return second
@@ -830,6 +1217,23 @@ def settings_path() -> Path:
 
 
 def install_hooks(cfg: dict) -> dict:
+    """Claude Code hooks when Claude is enabled, Codex's notify when Codex is."""
+    ids = {t.id for t in enabled_tools(cfg)}
+    res = {"codex_notify": set_codex_notify("codex" in ids)}
+    if "claude" not in ids:
+        with contextlib.suppress(ValueError):
+            res.update(uninstall_claude_hooks())
+        return res
+    res.update(install_claude_hooks(cfg))
+    return res
+
+
+def uninstall_hooks() -> dict:
+    set_codex_notify(False)
+    return uninstall_claude_hooks()
+
+
+def install_claude_hooks(cfg: dict) -> dict:
     path = settings_path()
     settings = {}
     if path.exists():
@@ -859,7 +1263,7 @@ def install_hooks(cfg: dict) -> dict:
     return {"settings": str(path)}
 
 
-def uninstall_hooks() -> dict:
+def uninstall_claude_hooks() -> dict:
     path = settings_path()
     if not path.exists():
         return {"removed": 0}
@@ -883,6 +1287,68 @@ def uninstall_hooks() -> dict:
         del settings["env"]
     write_atomic(path, json.dumps(settings, indent=2) + "\n")
     return {"removed": removed}
+
+
+# Codex runs the `notify` program of its config.toml after every turn, with
+# a JSON argument: {"type": "agent-turn-complete", "thread-id", "turn-id",
+# "cwd", "input-messages", "last-assistant-message"}. The line is ours when
+# it carries NOTIFY_TAG; a notify the user set up is never replaced.
+NOTIFY_TAG = "# multiplex-agent hook"
+
+
+def codex_config() -> Path:
+    return TOOLS["codex"].dir() / "config.toml"
+
+
+def set_codex_notify(on: bool) -> bool:
+    """Adds (or removes) our notify line. Returns whether it is in place."""
+    path = codex_config()
+    if not path.parent.is_dir():
+        return False
+    text = file_text(path) if path.exists() else ""
+    kept = "".join(line for line in text.splitlines(keepends=True) if NOTIFY_TAG not in line)
+    top = re.split(r"(?m)^\s*\[", kept, maxsplit=1)[0]
+    theirs = re.search(r"(?m)^\s*notify\s*=", top) is not None
+    new = kept
+    if on and not theirs:
+        new = f"notify = {json.dumps([str(agent_path()), 'codex-notify'])}  {NOTIFY_TAG}\n" + kept
+    if new != text:
+        try:
+            import tomllib  # Python 3.11+
+
+            tomllib.loads(new)  # never leave Codex a config it cannot read
+        except ImportError:
+            pass
+        except ValueError:
+            return False
+        write_atomic(path, new, mode=path.stat().st_mode & 0o777 if path.exists() else 0o600)
+    return on and not theirs
+
+
+def codex_notify(cfg: dict, payload: str) -> None:
+    """Codex finished a turn: push the memory and tell the phone."""
+    try:
+        event = json.loads(payload)
+    except ValueError:
+        return
+    if not isinstance(event, dict) or event.get("type") != "agent-turn-complete":
+        return
+    if cfg.get("sync"):
+        do_sync(cfg, push=True, wait=False)
+    last = event.get("last-assistant-message")
+    if last:
+        notice(
+            cfg,
+            f"Codex finished on {cfg.get('machine')}",
+            short(last, 240),
+            agent="codex",
+            session_id=str(event.get("thread-id", "")),
+            cwd=portable_path(str(event.get("cwd", ""))),
+        )
+
+
+def codex_notify_installed() -> bool:
+    return NOTIFY_TAG in file_text(codex_config())
 
 
 def write_root_helpers() -> None:
@@ -1189,66 +1655,63 @@ def cmd_inbox_answer(req_id: str, answer: dict) -> dict:
 # Sessions: continue work from another machine
 
 
-def read_transcript(path: Path) -> dict:
-    info = {"cwd": "", "branch": "", "title": "", "updated": 0}
-    try:
-        with path.open(errors="replace") as f:
-            for line in f:
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(entry, dict):
-                    continue
-                info["cwd"] = info["cwd"] or entry.get("cwd", "")
-                info["branch"] = entry.get("gitBranch") or info["branch"]
-                if entry.get("type") == "summary" and entry.get("summary"):
-                    info["title"] = entry["summary"]
-                if not info["title"] and entry.get("type") == "user":
-                    msg = entry.get("message", {})
-                    content = msg.get("content") if isinstance(msg, dict) else ""
-                    if isinstance(content, list):
-                        content = " ".join(
-                            c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"
-                        )
-                    if isinstance(content, str) and content.strip() and not content.lstrip().startswith("<"):
-                        info["title"] = short(content, 90)
-        info["updated"] = int(path.stat().st_mtime)
-    except OSError:
-        pass
-    return info
+def session_tools() -> list[Tool]:
+    return [t for t in TOOLS.values() if t.transcripts and t.resume]
 
 
 def cmd_sessions_list(cfg: dict, limit: int) -> dict:
     found: dict[str, dict] = {}
     meta_dir = repo_dir() / "sessions"
     for p in meta_dir.glob("*.json") if meta_dir.is_dir() else []:
-        with contextlib.suppress(OSError, ValueError):
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
             m = json.loads(p.read_text())
+            m.setdefault("tool", "claude")  # written by an agent before 1.1
             found[m["id"]] = m
-    projects = claude_dir() / "projects"
-    for t in projects.glob("*/*.jsonl") if projects.is_dir() else []:
-        sid = t.stem
-        mtime = int(t.stat().st_mtime)
-        if sid in found:
+    for tool in enabled_tools(cfg):
+        root = tool.dir()
+        if not tool.transcripts or not tool.resume or not root.is_dir():
+            continue
+        for t in root.glob(tool.transcripts):
+            sid = session_id_of(tool, t)
+            if not sid:
+                continue
+            mtime = int(t.stat().st_mtime)
+            path = to_hub(tool, str(t.relative_to(root)).replace(os.sep, "/"))
             # The hub's record stands unless work went on here since: a copy
             # pulled from the hub is newer on disk but the same session.
-            hub_copy = repo_dir() / "claude" / "projects" / portable_project(t.parent.name) / t.name
-            if found[sid].get("updated", 0) >= mtime or file_bytes(hub_copy) == file_bytes(t):
+            if sid in found and (
+                found[sid].get("updated", 0) >= mtime or file_bytes(repo_dir() / path) == file_bytes(t)
+            ):
                 continue
-        info = read_transcript(t)
-        found[sid] = {
-            "id": sid,
-            "machine": cfg.get("machine"),
-            "cwd": portable_path(info["cwd"]) if info["cwd"] else "",
-            "branch": info["branch"],
-            "title": info["title"],
-            "updated": mtime,
-            "project": portable_project(t.parent.name),
-            "remote": found.get(sid, {}).get("remote", ""),
-        }
+            info = tool.reader(t)
+            found[sid] = {
+                "id": sid,
+                "tool": tool.id,
+                "machine": cfg.get("machine"),
+                "cwd": portable_path(info["cwd"]) if info["cwd"] else "",
+                "branch": info["branch"],
+                "title": info["title"],
+                "updated": mtime,
+                "project": path.split("/")[2] if tool.portable_projects else "",
+                "remote": found.get(sid, {}).get("remote", "") or info.get("remote", ""),
+            }
     items = sorted(found.values(), key=lambda m: m.get("updated", 0), reverse=True)[:limit]
     return {"machine": cfg.get("machine"), "sessions": items}
+
+
+def find_transcript(tool: Tool, sid: str) -> Path | None:
+    """The session's file here, or else its copy from the hub put in place."""
+    root = tool.dir()
+    for t in root.glob(tool.transcripts) if root.is_dir() else []:
+        if session_id_of(tool, t) == sid:
+            return t
+    hub = repo_dir() / tool.id
+    for t in hub.glob(tool.transcripts) if hub.is_dir() else []:
+        if session_id_of(tool, t) == sid:
+            dst = hub_to_local(tool.id + "/" + str(t.relative_to(hub)).replace(os.sep, "/"))
+            copy_if_changed(t, dst)
+            return dst
+    return None
 
 
 def cmd_sessions_prepare(cfg: dict, sid: str) -> dict:
@@ -1261,26 +1724,23 @@ def cmd_sessions_prepare(cfg: dict, sid: str) -> dict:
     meta = {}
     with contextlib.suppress(OSError, ValueError):
         meta = json.loads((repo_dir() / "sessions" / f"{sid}.json").read_text())
-    transcript = None
-    for t in (claude_dir() / "projects").glob(f"*/{sid}.jsonl"):
-        transcript = t
-        break
-    if transcript is None:
-        for t in (repo_dir() / "claude" / "projects").glob(f"*/{sid}.jsonl"):
-            dst = claude_dir() / "projects" / local_project(t.parent.name) / t.name
-            copy_if_changed(t, dst)
-            transcript = dst
+    named = TOOLS.get(meta.get("tool") or "claude") if meta else None
+    candidates = [named] if named in session_tools() else session_tools()
+    tool = transcript = None
+    for tool in candidates:
+        transcript = find_transcript(tool, sid)
+        if transcript is not None:
             break
     if transcript is None:
         return {"ok": False, "error": "That session is not in the hub yet. Sync on the machine it ran on first."}
-    info = read_transcript(transcript)
+    info = tool.reader(transcript)
     cwd_portable = meta.get("cwd") or portable_path(info["cwd"])
     cwd = local_path(cwd_portable) if cwd_portable else str(home())
     exists = os.path.isdir(cwd)
-    remote = meta.get("remote", "")
+    remote = meta.get("remote") or info.get("remote", "")
     branch = meta.get("branch") or info["branch"]
     q = shlex.quote
-    resume = f"claude --resume {q(sid)}"
+    resume = tool.resume.format(id=q(sid))
     if exists:
         command = f"cd {q(cwd)} && {resume}"
     elif remote:
@@ -1291,6 +1751,7 @@ def cmd_sessions_prepare(cfg: dict, sid: str) -> dict:
     return {
         "ok": True,
         "id": sid,
+        "tool": tool.id,
         "cwd": cwd,
         "exists": exists,
         "remote": remote,
@@ -1518,8 +1979,45 @@ def cmd_setup(args) -> dict:
 
 def public_config(cfg: dict) -> dict:
     return {k: cfg.get(k) for k in ("machine", "remote", "sync", "sessions", "days", "relay", "root")} | {
-        "key": bool(cfg.get("key"))
+        "key": bool(cfg.get("key")),
+        "tools": [t.id for t in enabled_tools(cfg)],
     }
+
+
+def tools_list(cfg: dict) -> list[dict]:
+    enabled = {t.id for t in enabled_tools(cfg)}
+    return [
+        {
+            "id": t.id,
+            "label": t.label,
+            "installed": t.installed(),
+            "enabled": t.id in enabled,
+            "memory": bool(t.memory),
+            "sessions": bool(t.transcripts and t.resume),
+            "relay": bool(t.relay),
+        }
+        for t in TOOLS.values()
+    ]
+
+
+def cmd_tools(cfg: dict, enable: list[str], disable: list[str]) -> dict:
+    """Lists the tools, or turns some on or off. Turning one off takes the
+    shared memory block out of its instruction file; its files stay in the
+    hub for the machines that still use it."""
+    unknown = [i for i in (*enable, *disable) if i not in TOOLS]
+    if unknown:
+        return {"ok": False, "error": f"unknown tool {unknown[0]}"}
+    if enable or disable:
+        ids = [t.id for t in enabled_tools(cfg)]
+        ids = [i for i in TOOLS if (i in ids or i in enable) and i not in disable]
+        cfg["tools"] = ids
+        save_config(cfg)
+        for tool_id in disable:
+            remove_block(TOOLS[tool_id])
+        if hooks_installed() or codex_notify_installed():
+            with contextlib.suppress(SyncError, OSError):
+                install_hooks(cfg)
+    return {"ok": True, "tools": tools_list(cfg)}
 
 
 def hooks_installed() -> bool:
@@ -1540,7 +2038,8 @@ def cmd_status(cfg: dict) -> dict:
         "home": str(home()),
         "config": public_config(cfg),
         "hooks": hooks_installed(),
-        "claude": bool(shutil.which("claude") or (home() / ".local" / "bin" / "claude").exists()),
+        "claude": TOOLS["claude"].installed(),
+        "tools": [t.id for t in enabled_tools(cfg)],
         "omarchy": is_omarchy(),
         "last_sync": status.get("last_sync", 0),
         "last_error": status.get("last_error", ""),
@@ -1591,6 +2090,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--no-hooks", action="store_true")
     s.add_argument("--no-sync", action="store_true")
     sub.add_parser("uninstall")
+    tl = sub.add_parser("tools")
+    tl.add_argument("--enable", action="append", default=[], metavar="ID")
+    tl.add_argument("--disable", action="append", default=[], metavar="ID")
+    cn = sub.add_parser("codex-notify")
+    cn.add_argument("payload", nargs="?", default="")
     sy = sub.add_parser("sync")
     sy.add_argument("--no-push", action="store_true")
     h = sub.add_parser("hook")
@@ -1639,6 +2143,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res.get("ok") else 1
     elif args.cmd == "uninstall":
         out({"ok": True, **uninstall_hooks()})
+    elif args.cmd == "tools":
+        res = cmd_tools(cfg, args.enable, args.disable)
+        out(res)
+        return 0 if res.get("ok") else 1
+    elif args.cmd == "codex-notify":
+        try:
+            codex_notify(cfg, args.payload)
+        except Exception as e:  # never break Codex
+            sys.stderr.write(f"multiplex-agent: {e}\n")
+        return 0
     elif args.cmd == "sync":
         res = do_sync(cfg, push=not args.no_push)
         out(res)

@@ -28,11 +28,21 @@ class Machine:
         self.remote = remote
 
     def use(self):
-        return mock.patch.dict(os.environ, {"HOME": str(self.home), "CLAUDE_CONFIG_DIR": ""})
+        return mock.patch.dict(os.environ, {"HOME": str(self.home), "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""})
 
     @property
     def claude(self) -> Path:
         return self.home / ".claude"
+
+    @property
+    def codex(self) -> Path:
+        return self.home / ".codex"
+
+    def write(self, rel: str, text: str) -> Path:
+        p = self.home / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+        return p
 
     def project(self, rel: str) -> Path:
         return self.claude / "projects" / agent.encode_path(str(self.home) + "/" + rel)
@@ -54,6 +64,18 @@ class Base(unittest.TestCase):
         self.a = Machine(self.root, "alpha", str(self.hub))
         self.b = Machine(self.root, "beta", str(self.hub))
         os.environ.pop("CLAUDE_CONFIG_DIR", None)
+
+    def hub_tree(self) -> set[str]:
+        """Every file in the hub's main branch."""
+        proc = subprocess.run(
+            ["git", "-C", str(self.hub), "ls-tree", "-r", "--name-only", "main"], capture_output=True, text=True
+        )
+        return set(proc.stdout.split())
+
+    def hub_text(self, path: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(self.hub), "show", f"main:{path}"], capture_output=True, text=True, check=True
+        ).stdout
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -601,6 +623,391 @@ class HostKeyTest(unittest.TestCase):
         self.assertIn("StrictHostKeyChecking=accept-new", ssh)
         self.assertFalse((agent.config_path().parent / "known_hosts").exists())
         self.assertFalse(agent.is_github("git@github.com.evil.example:me/x.git"))
+
+
+BOTH = ["claude", "codex"]
+SECRETS = ("auth.json", "oauth_creds.json", ".credentials.json", "google_accounts.json", "config.toml")
+
+
+def block(text: str) -> str:
+    return f"{agent.BLOCK_START}\n{text}{agent.BLOCK_END}\n"
+
+
+class ToolsTest(Base):
+    def fake_bin(self, *names: str) -> str:
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        for n in names:
+            exe = bin_dir / n
+            exe.write_text("#!/bin/sh\n")
+            exe.chmod(0o755)
+        return str(bin_dir)
+
+    def test_tools_are_detected_from_path_and_their_folders(self):
+        path = self.fake_bin("codex", "gemini")
+        with self.a.use(), mock.patch.dict(os.environ, {"PATH": path}):
+            self.a.codex.mkdir()
+            # gemini is on PATH but was never used here; claude is always in.
+            self.assertEqual(agent.default_tools(), ["claude", "codex"])
+            listed = {t["id"]: t for t in agent.tools_list(self.a.cfg())}
+        self.assertEqual(list(listed), ["claude", "codex", "gemini", "opencode", "qwen"])
+        self.assertEqual(
+            listed["codex"],
+            {
+                "id": "codex",
+                "label": "Codex",
+                "installed": True,
+                "enabled": True,
+                "memory": True,
+                "sessions": True,
+                "relay": True,
+            },
+        )
+        self.assertEqual((listed["gemini"]["installed"], listed["gemini"]["enabled"]), (True, False))
+        self.assertEqual((listed["gemini"]["sessions"], listed["gemini"]["relay"]), (False, False))
+        self.assertFalse(listed["claude"]["installed"])
+        self.assertTrue(listed["claude"]["enabled"])
+        self.assertFalse(listed["opencode"]["installed"])
+
+    def test_tools_can_be_turned_on_and_off(self):
+        with self.a.use():
+            cfg = self.a.cfg()
+            res = agent.cmd_tools(cfg, ["gemini", "qwen"], ["claude"])
+            self.assertTrue(res["ok"])
+            self.assertEqual([t["id"] for t in res["tools"] if t["enabled"]], ["gemini", "qwen"])
+            self.assertEqual(json.loads(agent.config_path().read_text())["tools"], ["gemini", "qwen"])
+            res = agent.cmd_tools(agent.load_config(), ["claude"], ["qwen"])
+            self.assertEqual([t["id"] for t in res["tools"] if t["enabled"]], ["claude", "gemini"])
+            self.assertEqual(agent.cmd_tools(cfg, ["cursor"], []), {"ok": False, "error": "unknown tool cursor"})
+            status = agent.cmd_status(agent.load_config())
+            self.assertEqual(status["tools"], ["claude", "gemini"])
+            self.assertEqual(status["config"]["tools"], ["claude", "gemini"])
+            # Through the command line.
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(agent.main(["tools", "--disable", "gemini"]), 0)
+            out = json.loads(buf.getvalue())
+            self.assertEqual([t["id"] for t in out["tools"] if t["enabled"]], ["claude"])
+
+    def test_an_old_config_keeps_working(self):
+        # No "tools" in the config, an old manifest (paths inside claude/),
+        # old session records without "tool".
+        self.a.write(".claude/CLAUDE.md", "rules\n")
+        self.a.write(".claude/commands/old.md", "old")
+        cfg = {k: v for k, v in self.a.cfg().items() if k != "tools"}
+        with self.a.use():
+            self.assertEqual([t.id for t in agent.enabled_tools(cfg)], ["claude"])
+            self.assertTrue(agent.do_sync(cfg)["ok"])
+            agent.manifest_path().write_text(json.dumps(["CLAUDE.md", "commands/old.md"]))
+            (self.a.claude / "commands" / "old.md").unlink()
+            self.assertTrue(agent.do_sync(cfg)["ok"])
+            meta = {"id": "abcdef12-old", "machine": "x", "cwd": "~", "updated": 5, "title": "old"}
+            agent.write_atomic(agent.repo_dir() / "sessions" / "abcdef12-old.json", json.dumps(meta))
+            listed = agent.cmd_sessions_list(cfg, 10)["sessions"]
+        self.assertEqual(self.hub_tree() - {"README.md", ".gitattributes"}, {"claude/CLAUDE.md"})
+        self.assertEqual(listed[0]["tool"], "claude")
+
+    def test_a_machine_without_a_tool_leaves_its_files_in_the_hub(self):
+        # Like an agent from before tools existed: it only knows claude/.
+        self.a.write(".codex/AGENTS.md", "codex rules\n")
+        self.a.write(".claude/CLAUDE.md", "v1\n")
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.b.write(".claude/CLAUDE.md", "v2\n")
+        self.assertTrue(self.b.sync(tools=["claude"])["ok"])
+        self.assertFalse((self.b.codex / "AGENTS.md").exists())
+        self.assertIn("codex/AGENTS.md", self.hub_tree())
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "codex rules\n")
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v2\n")
+
+
+class ToolSyncTest(Base):
+    def test_codex_and_gemini_memory_travel_and_secrets_stay(self):
+        a = self.a
+        a.write(".codex/AGENTS.md", "codex rules\n")
+        a.write(".codex/skills/deploy/SKILL.md", "deploy")
+        a.write(".codex/skills/.system/imagegen/SKILL.md", "bundled")
+        a.write(".codex/auth.json", '{"token": "fake"}')
+        a.write(".codex/config.toml", "model = 'x'\n")
+        a.write(".codex/history.jsonl", "{}\n")
+        a.write(".codex/state_5.sqlite", "db")
+        a.write(".codex/skills/deploy/.env", "KEY=fake")
+        a.write(".gemini/GEMINI.md", "gemini rules\n")
+        a.write(".gemini/oauth_creds.json", '{"refresh_token": "fake"}')
+        a.write(".gemini/google_accounts.json", "{}")
+        a.write(".gemini/settings.json", "{}")
+        a.write(".claude/.credentials.json", "fake")
+        tools = ["claude", "codex", "gemini"]
+        self.assertTrue(a.sync(tools=tools)["ok"])
+        tree = self.hub_tree()
+        self.assertTrue({"codex/AGENTS.md", "codex/skills/deploy/SKILL.md", "gemini/GEMINI.md"} <= tree)
+        for path in tree:
+            name = path.rsplit("/", 1)[-1]
+            self.assertNotIn(name, SECRETS + ("settings.json", "history.jsonl", ".env"), path)
+            self.assertFalse(name.endswith(".sqlite"), path)
+            self.assertNotIn("/.system/", path)
+        self.assertTrue(self.b.sync(tools=tools)["ok"])
+        self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "codex rules\n")
+        self.assertEqual((self.b.codex / "skills/deploy/SKILL.md").read_text(), "deploy")
+        self.assertEqual((self.b.home / ".gemini/GEMINI.md").read_text(), "gemini rules\n")
+        for p in self.b.home.rglob("*"):
+            self.assertNotIn(p.name, SECRETS, p)
+        # An edit and a delete on beta reach alpha.
+        self.b.write(".codex/AGENTS.md", "codex rules\nmore\n")
+        (self.b.codex / "skills/deploy/SKILL.md").unlink()
+        self.assertTrue(self.b.sync(tools=tools)["ok"])
+        self.assertTrue(a.sync(tools=tools)["ok"])
+        self.assertEqual((a.codex / "AGENTS.md").read_text(), "codex rules\nmore\n")
+        self.assertFalse((a.codex / "skills/deploy/SKILL.md").exists())
+        self.assertTrue((a.codex / "auth.json").exists())
+
+    def test_a_disabled_tool_is_not_touched(self):
+        self.a.write(".codex/AGENTS.md", "codex rules\n")
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.b.write(".codex/AGENTS.md", "beta's own\n")
+        self.assertTrue(self.b.sync(tools=["claude"])["ok"])
+        self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "beta's own\n")
+        self.assertEqual(self.hub_text("codex/AGENTS.md"), "codex rules\n")
+
+
+class SharedMemoryTest(Base):
+    def setUp(self):
+        super().setUp()
+        for m in (self.a, self.b):
+            m.claude.mkdir(parents=True)
+            m.codex.mkdir()
+        self.a.write(".claude/CLAUDE.md", "alpha claude\n")
+        self.a.write(".codex/AGENTS.md", "codex rules\n")
+
+    def start_shared(self):
+        """alpha starts shared memory by writing the block in its CLAUDE.md."""
+        self.a.write(".claude/CLAUDE.md", "alpha claude\n\n" + block("use tabs\n"))
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
+
+    def test_no_shared_memory_adds_no_block(self):
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "alpha claude\n")
+        self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "codex rules\n")
+
+    def test_the_block_is_mirrored_into_every_tool(self):
+        self.start_shared()
+        self.assertEqual(self.hub_text("shared/MEMORY.md"), "use tabs\n")
+        # In the hub the tool's own file is without the block.
+        self.assertEqual(self.hub_text("claude/CLAUDE.md"), "alpha claude\n")
+        self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "codex rules\n\n" + block("use tabs\n"))
+        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "alpha claude\n\n" + block("use tabs\n"))
+        # beta had no AGENTS.md of its own: the hub's, plus the block.
+        self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "codex rules\n\n" + block("use tabs\n"))
+        # Stable: another round changes nothing.
+        before = self.hub_tree(), self.hub_text("claude/CLAUDE.md")
+        self.assertEqual(self.a.sync(tools=BOTH)["pushed"], 0)
+        self.assertEqual((self.hub_tree(), self.hub_text("claude/CLAUDE.md")), before)
+
+    def test_an_edit_in_any_tool_flows_back(self):
+        self.start_shared()
+        text = (self.b.codex / "AGENTS.md").read_text().replace("use tabs\n", "use tabs\nno emojis\n")
+        (self.b.codex / "AGENTS.md").write_text(text)
+        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
+        self.assertEqual(self.hub_text("shared/MEMORY.md"), "use tabs\nno emojis\n")
+        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "alpha claude\n\n" + block("use tabs\nno emojis\n"))
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "alpha claude\n\n" + block("use tabs\nno emojis\n"))
+
+    def test_the_most_recently_changed_copy_wins(self):
+        self.start_shared()
+        claude_md, agents_md = self.a.claude / "CLAUDE.md", self.a.codex / "AGENTS.md"
+        claude_md.write_text("alpha claude\n\n" + block("from claude\n"))
+        agents_md.write_text("codex rules\n\n" + block("from codex\n"))
+        now = time.time()
+        os.utime(claude_md, (now - 100, now - 100))
+        os.utime(agents_md, (now, now))
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.assertEqual(self.hub_text("shared/MEMORY.md"), "from codex\n")
+        self.assertEqual(claude_md.read_text(), "alpha claude\n\n" + block("from codex\n"))
+
+    def test_text_outside_the_block_is_left_alone(self):
+        self.start_shared()
+        p = self.b.claude / "CLAUDE.md"
+        p.write_text("top\n\n" + block("use tabs\n") + "\nbottom\n")
+        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
+        self.assertEqual(self.hub_text("claude/CLAUDE.md"), "top\n\nbottom\n")
+        # The shared text changes elsewhere: the block changes in place.
+        a_md = self.a.codex / "AGENTS.md"
+        a_md.write_text(a_md.read_text().replace("use tabs", "use spaces"))
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
+        self.assertEqual(p.read_text(), "top\n\n" + block("use spaces\n") + "\nbottom\n")
+
+    def test_turning_a_tool_off_removes_its_block(self):
+        self.start_shared()
+        with self.b.use():
+            self.b.write(".codex/AGENTS.md", "beta codex\n\n" + block("use tabs\n"))
+            agent.cmd_tools(self.b.cfg(tools=BOTH), [], ["codex"])
+            self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "beta codex\n")
+        with self.a.use():
+            # A file that held nothing but the block goes away with it.
+            (self.a.codex / "AGENTS.md").write_text(block("use tabs\n"))
+            agent.cmd_tools(self.a.cfg(tools=BOTH), [], ["codex"])
+            self.assertFalse((self.a.codex / "AGENTS.md").exists())
+
+    def test_emptying_the_block_ends_shared_memory(self):
+        self.start_shared()
+        (self.a.claude / "CLAUDE.md").write_text("alpha claude\n\n" + block(""))
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.assertNotIn("shared/MEMORY.md", self.hub_tree())
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "alpha claude\n")
+        self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "codex rules\n")
+
+
+class ToolHistoryTest(Base):
+    def test_history_show_and_restore_of_a_codex_file(self):
+        self.a.write(".codex/AGENTS.md", "v1\n")
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        self.a.write(".codex/AGENTS.md", "v2\n")
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        with self.a.use():
+            cfg = self.a.cfg(tools=BOTH)
+            versions = agent.cmd_history(cfg, path="codex/AGENTS.md")["versions"]
+            self.assertEqual(len(versions), 2)
+            self.assertEqual(agent.cmd_show(cfg, versions[1]["rev"], "codex/AGENTS.md")["text"], "v1\n")
+            res = agent.cmd_restore(cfg, versions[1]["short"], "codex/AGENTS.md")
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["files"], 1)
+            self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "v1\n")
+            # A tool that is off here is not something to read or restore.
+            with self.assertRaises(agent.SyncError):
+                agent.cmd_show(self.a.cfg(tools=["claude"]), versions[1]["rev"], "codex/AGENTS.md")
+            with self.assertRaises(agent.SyncError):
+                agent.cmd_history(cfg, path="cursor/AGENTS.md")
+        self.assertEqual(self.hub_text("codex/AGENTS.md"), "v1\n")
+        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
+        self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "v1\n")
+
+    def test_shared_memory_has_history(self):
+        self.a.write(".claude/CLAUDE.md", block("one\n"))
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        with self.a.use():
+            versions = agent.cmd_history(self.a.cfg(tools=BOTH), path="shared/MEMORY.md")["versions"]
+        self.assertEqual(versions[0]["files"], [{"path": "shared/MEMORY.md", "change": "A"}])
+
+
+class CodexSessionsTest(Base):
+    SID = "01a25222-2dcb-7082-a615-928b9c509de6"
+
+    def rollout(self, m: Machine) -> Path:
+        lines = [
+            {
+                "type": "session_meta",
+                "payload": {
+                    "id": self.SID,
+                    "cwd": str(m.home / "Work/app"),
+                    "git": {"branch": "feat/y", "repository_url": "git@github.com:me/app.git"},
+                },
+            },
+            {"type": "response_item", "payload": {"type": "message", "role": "user", "content": []}},
+            {"type": "event_msg", "payload": {"type": "user_message", "message": "make the build faster"}},
+        ]
+        return m.write(
+            f".codex/sessions/2026/12/08/rollout-2026-12-08T01-11-41-{self.SID}.jsonl",
+            "".join(json.dumps(x) + "\n" for x in lines),
+        )
+
+    def test_a_codex_session_is_resumed_on_another_machine(self):
+        self.rollout(self.a)
+        with self.a.use():
+            listed = agent.cmd_sessions_list(self.a.cfg(tools=BOTH), 10)["sessions"]
+        self.assertEqual(
+            {k: listed[0][k] for k in ("id", "tool", "title", "branch", "cwd", "remote")},
+            {
+                "id": self.SID,
+                "tool": "codex",
+                "title": "make the build faster",
+                "branch": "feat/y",
+                "cwd": "~/Work/app",
+                "remote": "git@github.com:me/app.git",
+            },
+        )
+        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+        meta = json.loads(self.hub_text(f"sessions/{self.SID}.json"))
+        self.assertEqual((meta["tool"], meta["machine"]), ("codex", "alpha"))
+        # beta does not even sync Codex: the hub still has the session.
+        self.assertTrue(self.b.sync(tools=["claude"])["ok"])
+        with self.b.use():
+            cfg = self.b.cfg(tools=["claude"])
+            listed = agent.cmd_sessions_list(cfg, 10)["sessions"]
+            self.assertEqual([(s["id"], s["tool"]) for s in listed], [(self.SID, "codex")])
+            prepared = agent.cmd_sessions_prepare(cfg, self.SID)
+        self.assertTrue(prepared["ok"], prepared)
+        self.assertEqual(prepared["tool"], "codex")
+        self.assertEqual(prepared["cwd"], str(self.b.home / "Work/app"))
+        self.assertTrue(prepared["command"].endswith(f"codex resume {self.SID}"))
+        self.assertIn("git clone git@github.com:me/app.git", prepared["command"])
+        self.assertTrue(any(self.b.codex.glob(f"sessions/2026/12/08/*{self.SID}.jsonl")))
+
+    def test_claude_sessions_say_their_tool(self):
+        proj = self.a.project("Work/app")
+        proj.mkdir(parents=True)
+        (proj / "5f2a9c1e-aaaa.jsonl").write_text(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n")
+        with self.a.use():
+            listed = agent.cmd_sessions_list(self.a.cfg(), 10)["sessions"]
+        self.assertEqual((listed[0]["tool"], listed[0]["project"]), ("claude", "~-Work-app"))
+
+
+class CodexNotifyTest(Base):
+    def test_notify_is_added_once_and_removed_cleanly(self):
+        with self.a.use():
+            mine = '[mcp_servers.x]\ncommand = "x"\n'
+            cfg_file = self.a.write(".codex/config.toml", mine)
+            self.assertTrue(agent.set_codex_notify(True))
+            self.assertTrue(agent.set_codex_notify(True))
+            text = cfg_file.read_text()
+            self.assertEqual(text.count("notify ="), 1)
+            self.assertTrue(text.startswith("notify = ["))
+            self.assertTrue(text.endswith(mine))
+            self.assertTrue(agent.codex_notify_installed())
+            agent.uninstall_hooks()
+            self.assertEqual(cfg_file.read_text(), mine)
+
+    def test_a_notify_of_the_user_is_kept(self):
+        with self.a.use():
+            theirs = 'notify = ["notify-send"]\n'
+            cfg_file = self.a.write(".codex/config.toml", theirs)
+            self.assertFalse(agent.set_codex_notify(True))
+            self.assertEqual(cfg_file.read_text(), theirs)
+            # No Codex here: nothing is created.
+            with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "none")}):
+                self.assertFalse(agent.set_codex_notify(True))
+            self.assertFalse((self.root / "none").exists())
+
+    def test_setup_follows_the_enabled_tools(self):
+        with self.a.use():
+            self.a.codex.mkdir()
+            res = agent.install_hooks(self.a.cfg(tools=["codex"]))
+            self.assertTrue(res["codex_notify"])
+            self.assertFalse(agent.hooks_installed())
+            agent.install_hooks(self.a.cfg(tools=["claude"]))
+            self.assertTrue(agent.hooks_installed())
+            self.assertFalse(agent.codex_notify_installed())
+
+    def test_codex_finishing_tells_the_phone(self):
+        with self.a.use():
+            event = {
+                "type": "agent-turn-complete",
+                "thread-id": "t1",
+                "turn-id": "u1",
+                "cwd": str(self.a.home / "Work"),
+                "input-messages": ["go"],
+                "last-assistant-message": "All tests pass.",
+            }
+            with mock.patch.object(agent, "load_config", lambda: self.a.cfg(sync=False)):
+                self.assertEqual(agent.main(["codex-notify", json.dumps(event)]), 0)
+                self.assertEqual(agent.main(["codex-notify", "not json"]), 0)
+            notices = agent.cmd_inbox_wait(0)["notices"]
+        self.assertEqual(len(notices), 1)
+        n = notices[0]
+        self.assertEqual((n["title"], n["body"], n["agent"]), ("Codex finished on alpha", "All tests pass.", "codex"))
+        self.assertEqual((n["session_id"], n["cwd"]), ("t1", "~/Work"))
 
 
 if __name__ == "__main__":
