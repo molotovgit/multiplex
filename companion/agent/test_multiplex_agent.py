@@ -4,6 +4,7 @@ as the hub. Run with: python3 -m unittest discover companion/agent"""
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent))
 import multiplex_agent as agent  # noqa: E402
+
+# Never touch a real tmux the tests happen to run in.
+os.environ.pop("TMUX", None)
+os.environ.pop("TMUX_PANE", None)
 
 
 class Machine:
@@ -1008,6 +1013,517 @@ class CodexNotifyTest(Base):
         n = notices[0]
         self.assertEqual((n["title"], n["body"], n["agent"]), ("Codex finished on alpha", "All tests pass.", "codex"))
         self.assertEqual((n["session_id"], n["cwd"]), ("t1", "~/Work"))
+
+
+class StatusTest(Base):
+    def test_last_sync_is_null_until_a_sync_and_errors_are_reported(self):
+        with self.a.use():
+            status = agent.cmd_status(self.a.cfg())
+            self.assertIsNone(status["last_sync"])
+            self.assertIsNone(status["last_sync_error"])
+            before = int(time.time())
+            self.assertTrue(self.a.sync()["ok"])
+            status = agent.cmd_status(self.a.cfg())
+            self.assertGreaterEqual(status["last_sync"], before)
+            self.assertIsNone(status["last_sync_error"])
+            self.assertFalse(agent.do_sync(self.a.cfg(remote=str(self.root / "missing.git")))["ok"])
+            status = agent.cmd_status(self.a.cfg())
+            self.assertIn("missing.git", status["last_sync_error"])
+            self.assertGreaterEqual(status["last_sync"], before)  # the last good one is kept
+            self.assertFalse(status["config"]["tmux"])
+
+
+def run_main(*argv, stdin: bytes = b"") -> tuple[int, dict]:
+    buf = io.StringIO()
+    fake_in = io.TextIOWrapper(io.BytesIO(stdin), encoding="utf-8")
+    with redirect_stdout(buf), mock.patch.object(sys, "stdin", fake_in):
+        code = agent.main(list(argv))
+    return code, json.loads(buf.getvalue())
+
+
+class SharedCommandTest(Base):
+    def test_shared_memory_is_read_and_replaced_from_the_phone(self):
+        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg()):
+            self.a.write(".claude/CLAUDE.md", "mine\n")
+            self.assertEqual(run_main("shared", "get"), (0, {"ok": True, "text": ""}))
+            code, res = run_main("shared", "set", stdin='Use tabs.\nNo "emoji" ✓\n'.encode())
+            self.assertEqual(code, 0, res)
+            self.assertRegex(res["rev"], r"^[0-9a-f]{40}$")
+            self.assertEqual(run_main("shared", "get")[1]["text"], 'Use tabs.\nNo "emoji" ✓\n')
+            self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "mine\n\n" + block('Use tabs.\nNo "emoji" ✓\n'))
+        self.assertEqual(self.hub_text("shared/MEMORY.md"), 'Use tabs.\nNo "emoji" ✓\n')
+        log = subprocess.run(
+            ["git", "-C", str(self.hub), "log", "-1", "--format=%s", "main"], capture_output=True, text=True
+        )
+        self.assertEqual(log.stdout.strip(), "Shared memory from alpha")
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertIn('No "emoji" ✓', (self.b.claude / "CLAUDE.md").read_text())
+        # Emptying it ends shared memory everywhere.
+        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg()):
+            self.assertEqual(run_main("shared", "set", stdin=b"\n")[0], 0)
+            self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "mine\n")
+        self.assertNotIn("shared/MEMORY.md", self.hub_tree())
+
+    def test_shared_set_is_refused_when_sync_is_off_or_the_text_is_bad(self):
+        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg(sync=False)):
+            code, res = run_main("shared", "set", stdin=b"x")
+            self.assertEqual(code, 1)
+            self.assertEqual(
+                res, {"ok": False, "error": "Memory sync is off on this computer; turn it on to edit shared memory."}
+            )
+        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg()):
+            self.assertIn("too long", run_main("shared", "set", stdin=b"x" * (256 * 1024 + 1))[1]["error"])
+            self.assertIn("UTF-8", run_main("shared", "set", stdin=b"\xff\xfe")[1]["error"])
+        self.assertEqual(self.hub_tree(), set())
+
+
+class SyncCommandFileTest(Base):
+    def path(self, m: Machine) -> Path:
+        return m.claude / "commands" / "sync-memory.md"
+
+    def test_installed_for_claude_not_synced_and_removed(self):
+        with self.a.use():
+            res = agent.install_hooks(self.a.cfg(tools=["claude", "codex"]))
+            self.assertTrue(res["sync_command"])
+            text = self.path(self.a).read_text()
+            self.assertTrue(text.startswith("---\ndescription: "))
+            self.assertIn(agent.COMMAND_TAG, text)
+            self.assertIn(f"{agent.agent_path()} sync", text)
+            self.assertIn(f"allowed-tools: Bash({agent.agent_path()} sync)", text)
+            # Codex has no custom prompts to put one in.
+            self.assertFalse((self.a.codex / "prompts").exists())
+            self.a.write(".claude/commands/deploy.md", "deploy it")
+            self.assertTrue(self.a.sync()["ok"])
+        # Each machine writes its own: ours never goes through the hub.
+        self.assertIn("claude/commands/deploy.md", self.hub_tree())
+        self.assertNotIn("claude/commands/sync-memory.md", self.hub_tree())
+        with self.a.use():
+            agent.cmd_tools(self.a.cfg(), [], ["claude"])
+            self.assertFalse(self.path(self.a).exists())
+            agent.install_hooks(self.a.cfg(tools=["claude"]))
+            self.assertTrue(self.path(self.a).exists())
+            agent.uninstall_hooks()
+            self.assertFalse(self.path(self.a).exists())
+            self.assertTrue((self.a.claude / "commands" / "deploy.md").exists())
+
+    def test_a_users_own_file_is_never_replaced_or_removed(self):
+        with self.a.use():
+            mine = self.a.write(".claude/commands/sync-memory.md", "my own sync\n")
+            res = agent.install_hooks(self.a.cfg(tools=["claude"]))
+            self.assertFalse(res["sync_command"])
+            self.assertEqual(mine.read_text(), "my own sync\n")
+            agent.uninstall_hooks()
+            self.assertEqual(mine.read_text(), "my own sync\n")
+            self.assertTrue(self.a.sync()["ok"])
+        self.assertIn("claude/commands/sync-memory.md", self.hub_tree())  # theirs syncs like any file
+
+
+class RcBlockTest(Base):
+    def test_block_is_added_once_and_removed_leaving_other_text(self):
+        bashrc = "# my bashrc\nalias ll='ls -l'\n"
+        zshrc = "export A=1\n"
+        with self.a.use(), mock.patch.dict(os.environ, {"PATH": self.fake_bins("claude", "codex")}):
+            self.a.write(".bashrc", bashrc)
+            self.a.write("dotfiles/zshrc", zshrc)
+            (self.a.home / ".zshrc").symlink_to(self.a.home / "dotfiles" / "zshrc")
+            cfg = self.a.cfg(tools=["claude", "codex", "gemini"])
+            res = agent.cmd_tmux(cfg, True)
+            self.assertEqual(res["rc_files"], [str(self.a.home / ".bashrc"), str(self.a.home / ".zshrc")])
+            self.assertFalse(res["tmux_missing"])
+            self.assertTrue(json.loads(agent.config_path().read_text())["tmux"])
+            first = (self.a.home / ".bashrc").read_text()
+            agent.cmd_tmux(cfg, True)
+            agent.apply_tmux(cfg)
+            text = (self.a.home / ".bashrc").read_text()
+            self.assertEqual(text, first)
+            self.assertEqual(text.count(agent.RC_START), 1)
+            self.assertTrue(text.startswith(bashrc))
+            self.assertIn("function claude {", text)
+            self.assertIn("function codex {", text)
+            self.assertNotIn("function gemini", text)  # not installed
+            self.assertTrue((self.a.home / ".zshrc").is_symlink())
+            self.assertIn(agent.RC_START, (self.a.home / "dotfiles" / "zshrc").read_text())
+            conf = agent.tmux_conf_path().read_text()
+            self.assertIn("set -g status off", conf)
+            self.assertIn("set -g mouse on", conf)
+            self.assertFalse((self.a.home / ".profile").exists())
+            # Text the user adds after the block stays where it is.
+            (self.a.home / ".bashrc").write_text(text + "export AFTER=1\n")
+            self.assertEqual(agent.cmd_tmux(cfg, None)["rc_files"][0], str(self.a.home / ".bashrc"))
+            res = agent.cmd_tmux(cfg, False)
+            self.assertEqual(res["rc_files"], [])
+            self.assertEqual((self.a.home / ".bashrc").read_text(), bashrc + "export AFTER=1\n")
+            self.assertEqual((self.a.home / "dotfiles" / "zshrc").read_text(), zshrc)
+            self.assertTrue((self.a.home / ".zshrc").is_symlink())
+            # Uninstall removes it too.
+            agent.cmd_tmux(cfg, True)
+            agent.uninstall_hooks()
+            self.assertEqual((self.a.home / ".bashrc").read_text(), bashrc + "export AFTER=1\n")
+
+    def fake_bins(self, *names: str) -> str:
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        for n in names:
+            exe = bin_dir / n
+            exe.write_text("#!/bin/sh\n")
+            exe.chmod(0o755)
+        return f"{bin_dir}:{os.environ.get('PATH', '')}"
+
+
+# A stand-in for an AI tool: prints `args`, whether it runs in tmux, and exits 3.
+FAKE_TOOL = """#!/usr/bin/env python3
+import json, os, sys, time
+with open(os.environ["FAKE_OUT"], "a") as f:
+    f.write(json.dumps({"args": sys.argv[1:], "tmux": os.environ.get("TMUX", "")}) + "\\n")
+time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
+sys.exit(3)
+"""
+
+
+class ShellFunctionTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        (self.bin / "claude").write_text(FAKE_TOOL)
+        (self.bin / "claude").chmod(0o755)
+        self.out = self.root / "tool.out"
+        self.env = {
+            "HOME": str(self.a.home),
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "FAKE_OUT": str(self.out),
+            "TMUX_TMPDIR": str(self.root),
+        }
+        with self.a.use(), mock.patch.dict(os.environ, {"PATH": self.env["PATH"]}):
+            self.a.write(".bashrc", "# mine\n")
+            agent.cmd_tmux(self.a.cfg(tools=["claude"]), True)
+        self.rc = self.a.home / ".bashrc"
+
+    def calls(self) -> list[dict]:
+        return [json.loads(line) for line in self.out.read_text().splitlines()] if self.out.exists() else []
+
+    def test_runs_the_real_tool_directly_outside_an_interactive_terminal(self):
+        script = f"source {self.rc}; claude 'a b' '$(touch PWNED)' '`id`'; echo \"rc=$?\""
+        for extra in ({}, {"TMUX": "/x/sock,1,0"}, {"MULTIPLEX_NO_TMUX": "1"}):
+            proc = subprocess.run(
+                ["bash", "--norc", "--noprofile", "-c", script],
+                env={**os.environ, **self.env, **extra},
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertIn("rc=3", proc.stdout, proc.stderr)
+        self.assertEqual([c["args"] for c in self.calls()], [["a b", "$(touch PWNED)", "`id`"]] * 3)
+        self.assertFalse((self.root / "PWNED").exists())
+        # Help and print mode never go through tmux, even interactively.
+        self.assertIn("command claude", self.rc.read_text())
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is not installed")
+    def test_an_interactive_shell_runs_the_tool_in_tmux_and_keeps_its_exit_code(self):
+        sock = str(self.root / "outer.sock")
+        rc_file = self.root / "rc.txt"
+        env = {**self.env, "FAKE_SLEEP": "1"}
+        shell = ["env", "-u", "TMUX", "-u", "TMUX_PANE", *(f"{k}={v}" for k, v in env.items())]
+        shell += ["bash", "--norc", "--noprofile", "-i"]
+        try:
+            subprocess.run(
+                ["tmux", "-S", sock, "-f", "/dev/null", "new-session", "-d", "-x", "100", "-y", "30", "--"] + shell,
+                check=True,
+                cwd=self.root,
+            )
+            line = f"source {self.rc}; claude 'a b' '$(touch PWNED)'; echo \"rc=$?\" > {rc_file}"
+            subprocess.run(["tmux", "-S", sock, "send-keys", "-l", line], check=True)
+            subprocess.run(["tmux", "-S", sock, "send-keys", "Enter"], check=True)
+            wait_for(lambda: rc_file.exists() and rc_file.read_text().strip(), 20)
+            self.assertEqual(rc_file.read_text().strip(), "rc=3")
+            calls = self.calls()
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0]["args"], ["a b", "$(touch PWNED)"])
+            # It ran on our own tmux server, in a session of its own.
+            self.assertTrue(calls[0]["tmux"].split(",")[0].endswith("/multiplex"), calls[0])
+            self.assertFalse((self.root / "PWNED").exists())
+
+            # Inside tmux already, the tool runs right there.
+            subprocess.run(
+                [
+                    "tmux",
+                    "-S",
+                    sock,
+                    "new-window",
+                    "-d",
+                    "-t",
+                    "0:",
+                    "--",
+                    "env",
+                    *(f"{k}={v}" for k, v in env.items()),
+                    "bash",
+                    "--norc",
+                    "--noprofile",
+                    "-i",
+                ],
+                check=True,
+            )
+            rc_file.unlink()
+            line = f'source {self.rc}; claude x; echo "rc=$?" > {rc_file}'
+            subprocess.run(["tmux", "-S", sock, "send-keys", "-t", ":1", "-l", line], check=True)
+            subprocess.run(["tmux", "-S", sock, "send-keys", "-t", ":1", "Enter"], check=True)
+            wait_for(lambda: rc_file.exists() and rc_file.read_text().strip(), 20)
+            self.assertEqual(rc_file.read_text().strip(), "rc=3")
+            self.assertTrue(self.calls()[1]["tmux"].startswith(sock + ","), self.calls()[1])
+        finally:
+            kill_tmux(["-S", sock])
+            kill_tmux(["-S", str(self.root / f"tmux-{os.getuid()}" / "multiplex")])
+
+
+def wait_for(cond, timeout: float = 10):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        value = cond()
+        if value:
+            return value
+        time.sleep(0.05)
+    raise AssertionError("timed out waiting")
+
+
+def kill_tmux(where: list[str]) -> None:
+    subprocess.run(["tmux", *where, "kill-server"], capture_output=True)
+
+
+# A stand-in for Claude Code or Codex in a pane: a raw-mode line editor with
+# bracketed paste that calls the agent's hooks the way the real tool does and
+# writes every submitted message to a file.
+FAKE_AI = r"""
+import codecs, json, os, subprocess, sys, tty
+out, agent, tool = sys.argv[1:4]
+cwd = os.getcwd()
+
+def run(*args, payload=None):
+    subprocess.run([sys.executable, agent, *args], input=json.dumps(payload or {}), text=True, capture_output=True)
+
+if tool == "claude":
+    run("hook", "session-start", payload={"session_id": "s-1", "cwd": cwd})
+else:
+    run("live-register", "codex")
+tty.setraw(0)
+
+def say(text):
+    os.write(1, text.replace("\n", "\r\n").encode())
+
+say("\x1b[?2004hfake> ")
+dec = codecs.getincrementaldecoder("utf-8")()
+raw, buf, pasting = "", "", False
+while True:
+    data = os.read(0, 4096)
+    if not data:
+        break
+    raw += dec.decode(data)
+    while raw:
+        if raw.startswith("\x1b[200~"):
+            pasting, raw = True, raw[6:]
+            continue
+        if raw.startswith("\x1b[201~"):
+            pasting, raw = False, raw[6:]
+            continue
+        if raw[0] == "\x1b" and len(raw) < 6:
+            break
+        c, raw = raw[0], raw[1:]
+        if c == "\x03":
+            sys.exit(0)
+        if pasting:
+            buf += "\n" if c == "\r" else c
+        elif c in "\r\n":
+            if tool == "claude":
+                run("hook", "prompt", payload={"session_id": "s-1", "cwd": cwd})
+            with open(out, "a") as f:
+                f.write(json.dumps(buf) + "\n")
+            say("\nyou said: " + buf + "\nfake> ")
+            reply = "echo: " + buf
+            if tool == "claude":
+                run("hook", "stop", payload={"session_id": "s-1", "cwd": cwd, "last_assistant_message": reply})
+            else:
+                event = {"type": "agent-turn-complete", "thread-id": "t-1", "cwd": cwd, "last-assistant-message": reply}
+                run("codex-notify", json.dumps(event))
+            buf = ""
+        else:
+            buf += c
+"""
+
+
+@unittest.skipUnless(shutil.which("tmux"), "tmux is not installed")
+class LiveTmuxTest(Base):
+    """A real tmux server on a private socket with fake AI tools in panes."""
+
+    def setUp(self):
+        super().setUp()
+        self.sock = str(self.root / "test.sock")
+        self.fake = self.root / "fake_ai.py"
+        self.fake.write_text(FAKE_AI)
+        self.work = self.root / "work"
+        self.work.mkdir()
+        self.a.write(".config/multiplex/agent.json", json.dumps({"sync": False, "relay": "off", "tmux": True}))
+        self.use = self.a.use()
+        self.use.start()
+
+    def tearDown(self):
+        # Before the temporary folder (and the socket in it) goes.
+        kill_tmux(["-S", self.sock])
+        self.use.stop()
+        super().tearDown()
+
+    def start(self, tool: str, name: str) -> tuple[dict, Path]:
+        """Starts a fake `tool` in a new session; when it exits, the pane
+        runs `sleep` instead. Returns its live entry and its output file."""
+        out = self.root / f"{name}.out"
+        script = f'{sys.executable} "$0" "$1" "$2" "$3"; exec sleep 600'
+        cmd = ["env", f"HOME={self.a.home}", "sh", "-c", script, str(self.fake), str(out), agent.__file__, tool]
+        subprocess.run(
+            ["tmux", "-S", self.sock, "-f", "/dev/null", "new-session", "-d", "-s", name, "-c", str(self.work)]
+            + ["-x", "120", "-y", "40", "--", *cmd],
+            check=True,
+            cwd=self.work,
+        )
+        pane = subprocess.run(
+            ["tmux", "-S", self.sock, "display", "-p", "-t", f"={name}:", "#{pane_id}"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        key = agent.live_key(self.sock, pane)
+
+        def ready():
+            return next((s for s in agent.cmd_live()["sessions"] if s["key"] == key and s["state"] == "waiting"), None)
+
+        return wait_for(ready), out
+
+    def entry(self, key: str) -> dict:
+        return next(s for s in agent.cmd_live()["sessions"] if s["key"] == key)
+
+    def sent(self, out: Path, n: int) -> list[str]:
+        wait_for(lambda: out.exists() and len(out.read_text().splitlines()) >= n)
+        return [json.loads(line) for line in out.read_text().splitlines()]
+
+    def test_send_types_the_exact_text_and_never_runs_it(self):
+        live, out = self.start("claude", "ai")
+        self.assertEqual(live["tool"], "claude")
+        self.assertEqual((live["turn"], live["session_id"], live["cwd"]), (0, "s-1", str(self.work)))
+        self.assertEqual(live["attach"], f"tmux -S {self.sock} attach -t ai")
+        text = "first line\nsays \"hi\" and 'bye'\n$(touch PWNED) `touch PWNED2` $HOME \\n\tend ✓"
+        proc = subprocess.run(
+            [sys.executable, agent.__file__, "send", live["key"], "--turn", "0"],
+            input=(text + "\n").encode(),
+            capture_output=True,
+            env={**os.environ, "HOME": str(self.a.home)},
+        )
+        self.assertEqual(json.loads(proc.stdout), {"ok": True, "turn": 1}, proc.stderr)
+        self.assertEqual(self.sent(out, 1), [text])
+        after = wait_for(lambda: (e := self.entry(live["key"]))["state"] == "waiting" and e)
+        self.assertEqual(after["turn"], 1)  # the prompt hook did not count it twice
+        self.assertEqual(after["last_reply"], "echo: " + text)
+        self.assertFalse((self.work / "PWNED").exists())
+        self.assertFalse((self.work / "PWNED2").exists())
+        # A second message.
+        self.assertEqual(agent.cmd_send(live["key"], 1, "again"), {"ok": True, "turn": 2})
+        self.assertEqual(self.sent(out, 2)[1], "again")
+        # The phone's read-only view.
+        wait_for(lambda: "you said: again" in agent.cmd_screen(live["key"])["text"])
+        screen = agent.cmd_screen(live["key"], lines=200)
+        self.assertTrue(screen["ok"])
+        self.assertIn("you said: first line", screen["text"])
+        self.assertIn("fake> ", screen["text"])
+        # Typed at the terminal: the turn moves on, so the phone's view is stale.
+        wait_for(lambda: self.entry(live["key"])["state"] == "waiting")
+        subprocess.run(["tmux", "-S", self.sock, "send-keys", "-t", live_pane(self, live), "-l", "local"], check=True)
+        subprocess.run(["tmux", "-S", self.sock, "send-keys", "-t", live_pane(self, live), "Enter"], check=True)
+        self.assertEqual(self.sent(out, 3)[2], "local")
+        wait_for(lambda: self.entry(live["key"])["turn"] == 3 and self.entry(live["key"])["state"] == "waiting")
+        self.assertEqual(
+            agent.cmd_send(live["key"], 2, "late"),
+            {"ok": False, "error": "The AI has moved on since you looked; check it again."},
+        )
+
+    def test_send_is_refused_while_working_or_asking(self):
+        live, out = self.start("claude", "ai")
+        pane_env = {"TMUX": f"{self.sock},1,0", "TMUX_PANE": live_pane(self, live)}
+        # The hook, as Claude runs it.
+        stdin = io.StringIO(json.dumps({"session_id": "s-1"}))
+        with mock.patch.dict(os.environ, pane_env), mock.patch.object(sys, "stdin", stdin):
+            self.assertEqual(agent.main(["hook", "prompt"]), 0)
+        e = self.entry(live["key"])
+        self.assertEqual((e["state"], e["turn"]), ("working", 1))
+        self.assertEqual(
+            agent.cmd_send(live["key"], 1, "x")["error"], "The AI is still working; wait until it finishes."
+        )
+        with mock.patch.dict(os.environ, pane_env):
+            agent.live_event("claude", "asking")
+            self.assertEqual(self.entry(live["key"])["state"], "asking")
+            agent.live_event("claude", "idle")  # a question stays open
+            self.assertEqual(
+                agent.cmd_send(live["key"], 1, "x")["error"], "The AI is asking something; answer it first."
+            )
+            agent.live_event("claude", "answered")
+            self.assertEqual(self.entry(live["key"])["state"], "working")
+            agent.live_event("claude", "stop", last_reply="done " * 1000)
+        e = self.entry(live["key"])
+        self.assertEqual((e["state"], e["turn"], len(e["last_reply"])), ("waiting", 1, 2000))
+        self.assertEqual(agent.cmd_send(live["key"], 1, "\n"), {"ok": False, "error": "There is nothing to send."})
+        self.assertEqual(agent.cmd_send(live["key"], 1, "go\n"), {"ok": True, "turn": 2})
+        self.assertEqual(self.sent(out, 1), ["go"])
+        self.assertEqual(agent.cmd_send("../x", 1, "go"), {"ok": False, "error": "bad key"})
+
+    def test_hooks_keep_no_registry_with_tmux_off(self):
+        live, _ = self.start("claude", "ai")
+        pane_env = {"TMUX": f"{self.sock},1,0", "TMUX_PANE": live_pane(self, live)}
+        stdin = io.StringIO(json.dumps({"session_id": "s-1"}))
+        off = self.a.cfg(sync=False, relay="off", tmux=False)
+        with (
+            mock.patch.dict(os.environ, pane_env),
+            mock.patch.object(sys, "stdin", stdin),
+            mock.patch.object(agent, "load_config", lambda: off),
+        ):
+            self.assertEqual(agent.main(["hook", "prompt"]), 0)
+        self.assertEqual((self.entry(live["key"])["state"], self.entry(live["key"])["turn"]), ("waiting", 0))
+
+    def test_a_tool_that_exited_or_a_dead_pane_is_pruned(self):
+        live, out = self.start("claude", "ai")
+        other, _ = self.start("claude", "other")
+        self.assertEqual({s["key"] for s in agent.cmd_live()["sessions"]}, {live["key"], other["key"]})
+        # The tool exits; the pane lives on running something else.
+        subprocess.run(["tmux", "-S", self.sock, "send-keys", "-t", live_pane(self, live), "C-c"], check=True)
+        wait_for(lambda: "sleep" in pane_command(self, live))
+        self.assertEqual(agent.cmd_send(live["key"], 0, "x"), {"ok": False, "error": "That AI session has ended."})
+        self.assertFalse(agent.live_file(live["key"]).exists())
+        # The pane itself is gone.
+        subprocess.run(["tmux", "-S", self.sock, "kill-session", "-t", "=other"], check=True)
+        self.assertEqual(agent.cmd_screen(other["key"]), {"ok": False, "error": "That AI session has ended."})
+        self.assertFalse(agent.live_file(other["key"]).exists())
+        self.assertEqual(agent.cmd_live(), {"ok": True, "sessions": []})
+
+    def test_codex_registers_at_launch_and_its_notify_ends_the_turn(self):
+        live, out = self.start("codex", "cx")
+        self.assertEqual((live["tool"], live["turn"]), ("codex", 0))
+        code, res = run_main("send", live["key"], "--turn", "0", stdin=b"hello codex\n")
+        self.assertEqual((code, res), (0, {"ok": True, "turn": 1}))
+        self.assertEqual(self.sent(out, 1), ["hello codex"])
+        e = wait_for(lambda: (e := self.entry(live["key"]))["state"] == "waiting" and e)
+        self.assertEqual((e["turn"], e["session_id"], e["last_reply"]), (1, "t-1", "echo: hello codex"))
+        code, res = run_main("screen", live["key"], "--lines", "10")
+        self.assertEqual(code, 0)
+        self.assertIn("you said: hello codex", res["text"])
+        code, res = run_main("live")
+        self.assertEqual([s["tool"] for s in res["sessions"]], ["codex"])
+
+
+def live_pane(test: LiveTmuxTest, live: dict) -> str:
+    return json.loads(agent.live_file(live["key"]).read_text())["pane"]
+
+
+def pane_command(test: LiveTmuxTest, live: dict) -> str:
+    return subprocess.run(
+        ["tmux", "-S", test.sock, "display", "-p", "-t", live_pane(test, live), "#{pane_current_command}"],
+        capture_output=True,
+        text=True,
+    ).stdout
 
 
 if __name__ == "__main__":

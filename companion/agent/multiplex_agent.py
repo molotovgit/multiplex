@@ -33,6 +33,7 @@ import argparse
 import contextlib
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import posixpath
@@ -49,7 +50,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -96,6 +97,7 @@ DEFAULTS = {
     "relay": "always",  # always | locked | off
     "root": False,
     "wait": 540,
+    "tmux": False,  # start the AI tools in tmux so the phone can message them
 }
 
 RELAY_MODES = ("always", "locked", "off")
@@ -271,6 +273,9 @@ class Tool:
     resume: str = ""  # command that continues a session; {id} is quoted
     relay: str = ""  # "hooks": Claude Code hooks; "notify": Codex's turn-complete notify
     portable_projects: bool = False  # its projects/<encoded cwd> names carry the home folder
+    commands: tuple[str, ...] = ()  # where our "sync-memory" command file goes, if the tool has one
+    direct: tuple[str, ...] = ("-h", "--help", "-v", "-V", "--version")  # args that skip tmux
+    subcommands: tuple[str, ...] = ()  # first args that are not an interactive session (skip tmux)
 
     def dir(self) -> Path:
         custom = os.environ.get(self.home_env) if self.home_env else ""
@@ -313,6 +318,9 @@ TOOLS: dict[str, Tool] = {
             resume="claude --resume {id}",
             relay="hooks",
             portable_projects=True,
+            commands=("commands/sync-memory.md",),
+            direct=("-p", "--print", "-h", "--help", "-v", "--version"),
+            subcommands=("mcp", "config", "update", "doctor", "install", "setup-token", "plugin", "migrate-installer"),
         ),
         Tool(
             "codex",
@@ -329,6 +337,26 @@ TOOLS: dict[str, Tool] = {
             reader=read_codex_session,
             resume="codex resume {id}",
             relay="notify",
+            # No commands: Codex 0.174 has no ~/.codex/prompts custom prompts
+            # (they gave way to skills), so there is nowhere to put one.
+            direct=("-h", "--help", "-V", "--version"),
+            subcommands=(
+                "exec",
+                "e",
+                "login",
+                "logout",
+                "mcp",
+                "mcp-server",
+                "app-server",
+                "completion",
+                "apply",
+                "a",
+                "debug",
+                "sandbox",
+                "features",
+                "cloud",
+                "help",
+            ),
         ),
         Tool(
             "gemini",
@@ -338,6 +366,8 @@ TOOLS: dict[str, Tool] = {
             "GEMINI.md",
             memory=("GEMINI.md",),
             never=("settings.json", "google_accounts.json", "installation_id", "tmp"),
+            direct=("-p", "--prompt", "-h", "--help", "-v", "--version"),
+            subcommands=("mcp", "extensions"),
         ),
         Tool(
             "opencode",
@@ -440,6 +470,8 @@ def local_files(cfg: dict) -> dict[str, Path]:
             return
         if rel == tool.instructions and not split_block(file_text(p))[0]:
             return
+        if rel in tool.commands and COMMAND_TAG in file_text(p):
+            return  # our own command file: each machine writes its own
         found[to_hub(tool, rel)] = p
 
     for tool in enabled_tools(cfg):
@@ -1187,6 +1219,8 @@ def hook_command(event: str) -> str:
 def our_hooks(cfg: dict) -> dict:
     hooks = {
         "SessionStart": [{"hooks": [{"type": "command", "command": hook_command("session-start"), "timeout": 45}]}],
+        # Fast and synchronous: only notes in the live registry that a turn began.
+        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": hook_command("prompt"), "timeout": 10}]}],
         "Stop": [{"hooks": [{"type": "command", "command": hook_command("stop"), "async": True}]}],
         "PreToolUse": [
             {
@@ -1219,7 +1253,7 @@ def settings_path() -> Path:
 def install_hooks(cfg: dict) -> dict:
     """Claude Code hooks when Claude is enabled, Codex's notify when Codex is."""
     ids = {t.id for t in enabled_tools(cfg)}
-    res = {"codex_notify": set_codex_notify("codex" in ids)}
+    res = {"codex_notify": set_codex_notify("codex" in ids), "sync_command": install_commands(cfg)}
     if "claude" not in ids:
         with contextlib.suppress(ValueError):
             res.update(uninstall_claude_hooks())
@@ -1230,7 +1264,60 @@ def install_hooks(cfg: dict) -> dict:
 
 def uninstall_hooks() -> dict:
     set_codex_notify(False)
+    remove_commands()
+    set_rc_blocks(None)
     return uninstall_claude_hooks()
+
+
+# A "sync-memory" command in the tools that have user commands, so the AI
+# can be asked to sync from inside a session (Claude Code: /sync-memory).
+# The file is ours only while it carries COMMAND_TAG: a user's file of the
+# same name is never replaced or removed. Ours is not synced through the hub:
+# it names this machine's agent by its full path, and each machine's setup
+# writes (and uninstall removes) its own copy, so removing it on one machine
+# cannot delete it everywhere.
+COMMAND_TAG = "multiplex-agent command"
+
+
+def command_text() -> str:
+    agent = shlex.quote(str(agent_path()))
+    return (
+        "---\n"
+        "description: Sync AI memory with your other computers now (Multiplex)\n"
+        f"allowed-tools: Bash({agent} sync)\n"
+        "---\n"
+        f"<!-- {COMMAND_TAG}: added by Multiplex; `multiplex-agent uninstall` removes it -->\n"
+        f"Run `{agent} sync` with the Bash tool. It prints one line of JSON. Then report the result to me\n"
+        'in one line: when "ok" is true, say the memory is in sync and how many files were pushed,\n'
+        'pulled and applied ("skipped" means sync is off or another sync is running); otherwise say\n'
+        'it failed and quote "error". Do nothing else.\n'
+    )
+
+
+def command_paths(tools) -> list[Path]:
+    return [t.dir() / rel for t in tools for rel in t.commands]
+
+
+def install_commands(cfg: dict) -> bool:
+    """Writes our command file for the enabled tools (never over a user's own
+    file) and removes it from the others. Returns whether one is in place."""
+    enabled = enabled_tools(cfg)
+    placed = False
+    for path in command_paths(enabled):
+        if path.exists() and COMMAND_TAG not in file_text(path):
+            continue
+        write_if_changed(command_text().encode(), path)
+        placed = True
+    for path in command_paths(t for t in TOOLS.values() if t not in enabled):
+        if path.is_file() and COMMAND_TAG in file_text(path):
+            path.unlink()
+    return placed
+
+
+def remove_commands() -> None:
+    for path in command_paths(TOOLS.values()):
+        if path.is_file() and COMMAND_TAG in file_text(path):
+            path.unlink()
 
 
 def install_claude_hooks(cfg: dict) -> dict:
@@ -1333,9 +1420,17 @@ def codex_notify(cfg: dict, payload: str) -> None:
         return
     if not isinstance(event, dict) or event.get("type") != "agent-turn-complete":
         return
+    last = event.get("last-assistant-message")
+    if cfg.get("tmux"):
+        live_event(
+            "codex",
+            "codex-turn",
+            session_id=str(event.get("thread-id") or ""),
+            cwd=str(event.get("cwd") or ""),
+            last_reply=last if isinstance(last, str) else None,
+        )
     if cfg.get("sync"):
         do_sync(cfg, push=True, wait=False)
-    last = event.get("last-assistant-message")
     if last:
         notice(
             cfg,
@@ -1569,10 +1664,21 @@ def cmd_askpass(cfg: dict, prompt: str) -> int:
 def hook_event(cfg: dict, name: str) -> int:
     event = read_stdin_json()
     result = None
+    sid, cwd = str(event.get("session_id") or ""), str(event.get("cwd") or "")
+    # The live registry is kept only with tmux on (the user's opt-in to messages from the phone).
+    live = live_event if cfg.get("tmux") else lambda *a, **k: None
     if name == "session-start":
+        live("claude", "start", session_id=sid, cwd=cwd)
         if cfg.get("sync") and cfg.get("remote"):
             do_sync(cfg, push=False, wait=False)
+    elif name == "prompt":
+        live("claude", "prompt", session_id=sid, cwd=cwd)
     elif name == "stop":
+        if cfg.get("tmux") and not event.get("stop_hook_active"):
+            reply = event.get("last_assistant_message")
+            if not isinstance(reply, str) or not reply:
+                reply = last_assistant_text(str(event.get("transcript_path") or ""))
+            live("claude", "stop", session_id=sid, cwd=cwd, last_reply=reply)
         if cfg.get("sync"):
             do_sync(cfg, push=True, wait=False)
         last = event.get("last_assistant_message")
@@ -1584,11 +1690,15 @@ def hook_event(cfg: dict, name: str) -> int:
                 session_id=event.get("session_id", ""),
                 cwd=portable_path(event.get("cwd", "")),
             )
-    elif name == "ask":
-        result = hook_ask(cfg, event)
-    elif name == "permission":
-        result = hook_permission(cfg, event)
+    elif name in ("ask", "permission"):
+        live("claude", "asking", session_id=sid, cwd=cwd)
+        result = hook_ask(cfg, event) if name == "ask" else hook_permission(cfg, event)
+        if result:  # answered from the phone: Claude carries on
+            live("claude", "answered", session_id=sid, cwd=cwd)
     elif name == "notify":
+        # idle_prompt: Claude waits for the next prompt; the others want an answer.
+        idle = event.get("notification_type") == "idle_prompt"
+        live("claude", "idle" if idle else "asking", session_id=sid, cwd=cwd)
         notice(
             cfg,
             event.get("title") or f"Claude on {cfg.get('machine')}",
@@ -1935,6 +2045,629 @@ def cmd_desktop(action: str, value: str | None) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Shared memory from the phone: read and replace shared/MEMORY.md directly.
+
+SHARED_CAP = 256 * 1024
+
+
+def cmd_shared_get(cfg: dict) -> dict:
+    return {"ok": True, "text": file_text(repo_dir() / SHARED_FILE)}
+
+
+def cmd_shared_set(cfg: dict, text: str) -> dict:
+    """Replaces the shared memory with `text` (empty ends it) as one commit,
+    pushes it, and mirrors it into every enabled tool's instruction file."""
+    if not cfg.get("sync"):
+        return {"ok": False, "error": "Memory sync is off on this computer; turn it on to edit shared memory."}
+    with sync_lock(wait=True):
+        first = sync_locked(cfg)
+        if not first.get("ok"):
+            return first
+        target = repo_dir() / SHARED_FILE
+        new = norm_text(text)
+        if new:
+            write_if_changed(new.encode(), target)
+        elif target.exists():
+            target.unlink()
+        git(cfg, "add", "-A", "--", "shared")
+        if git(cfg, "diff", "--cached", "--name-only").stdout.strip():
+            git(cfg, "commit", "-q", "-m", f"Shared memory from {cfg.get('machine')}")
+        # Apply before syncing, or the sync would read the old blocks back in.
+        prefixes = enabled_prefixes(cfg)
+        apply_hub(cfg, {p for p in load_manifest() if p.startswith(prefixes)}, local_files(cfg))
+        second = sync_locked(cfg)
+        if not second.get("ok"):
+            return second
+        return {"ok": True, "rev": git(cfg, "rev-parse", "HEAD").stdout.strip()}
+
+
+def read_stdin_text(cap: int) -> str:
+    """UTF-8 text from stdin, at most `cap` bytes; ValueError otherwise."""
+    data = sys.stdin.buffer.read(cap + 1)
+    if len(data) > cap:
+        raise ValueError(f"The text is too long (at most {cap // 1024} KB).")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise ValueError("The text is not UTF-8.") from e
+
+
+# ---------------------------------------------------------------------------
+# Live AI sessions in tmux: see what a running AI is doing and send it the
+# next message from the phone.
+#
+# With "tmux" on, the shell starts each AI tool inside a tmux session on our
+# own server (`tmux -L multiplex`). Wherever a tool runs in tmux (ours or the
+# user's own), its hooks keep an entry in the live registry, one file per
+# pane: which tool, its process, the pane, and whether it is working,
+# waiting for the next prompt, or asking something. `send` types a message
+# into a waiting AI with a bracketed paste and Enter; `screen` reads the pane.
+
+TMUX_SOCKET = "multiplex"
+RC_START = "# >>> multiplex-agent tmux >>>"
+RC_END = "# <<< multiplex-agent tmux <<<"
+RC_RE = re.compile(rf"(?ms)^{re.escape(RC_START)}[^\n]*\n.*?^{re.escape(RC_END)}[^\n]*(?:\n|\Z)")
+RC_FILES = (".bashrc", ".zshrc")
+LIVE_STATES = ("working", "waiting", "asking")
+REPLY_CAP = 2000
+SEND_CAP = 32 * 1024
+SCREEN_CAP = 64 * 1024
+SEND_PAUSE = 0.2  # seconds between the paste and Enter, so the tool takes the paste in first
+STALE = "The AI has moved on since you looked; check it again."
+
+
+def live_dir() -> Path:
+    return state_dir() / "live"
+
+
+def tmux_conf_path() -> Path:
+    return base_dir() / "tmux.conf"
+
+
+def tmux_exit_dir() -> Path:
+    return state_dir() / "tmux-exit"
+
+
+@contextlib.contextmanager
+def live_lock():
+    live_dir().mkdir(parents=True, exist_ok=True)
+    os.chmod(live_dir(), 0o700)
+    fd = os.open(live_dir() / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def live_key(socket_path: str, pane: str) -> str:
+    """One entry per pane: its number plus a short hash of the tmux socket."""
+    return f"p{pane.lstrip('%')}-{hashlib.sha1(socket_path.encode()).hexdigest()[:6]}"
+
+
+def valid_key(key: str) -> bool:
+    return isinstance(key, str) and re.fullmatch(r"p[0-9]{1,9}-[0-9a-f]{6}", key) is not None
+
+
+def live_file(key: str) -> Path:
+    return live_dir() / f"{key}.json"
+
+
+def load_entry(key: str) -> dict | None:
+    with contextlib.suppress(OSError, ValueError):
+        entry = json.loads(live_file(key).read_text())
+        return entry if isinstance(entry, dict) else None
+    return None
+
+
+def save_entry(entry: dict) -> None:
+    write_atomic(live_file(entry["key"]), json.dumps(entry), mode=0o600)
+
+
+def tmux(socket_path: str, *args: str, data: bytes | None = None, timeout: float = 5) -> subprocess.CompletedProcess:
+    """A tmux command on the server at `socket_path` (never through a shell)."""
+    return subprocess.run(
+        ["tmux", "-S", socket_path, *args],
+        input=data,
+        capture_output=True,
+        timeout=timeout,
+    )
+
+
+def socket_of(name_or_path: str) -> str:
+    """The socket path of a server named like `tmux -L <name>`, or the path given."""
+    if "/" in name_or_path:
+        return name_or_path
+    proc = subprocess.run(
+        ["tmux", "-L", name_or_path, "display", "-p", "#{socket_path}"], capture_output=True, text=True, timeout=5
+    )
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
+    tmpdir = os.environ.get("TMUX_TMPDIR") or "/tmp"
+    return os.path.join(tmpdir, f"tmux-{os.getuid()}", name_or_path)
+
+
+def env_pane() -> tuple[str, str] | None:
+    """The tmux socket and pane this process runs in, from tmux's own variables."""
+    tmux_var, pane = os.environ.get("TMUX", ""), os.environ.get("TMUX_PANE", "")
+    if not tmux_var or not re.fullmatch(r"%[0-9]+", pane):
+        return None
+    return tmux_var.rsplit(",", 2)[0], pane
+
+
+PANE_FORMAT = "\t".join(
+    (
+        "#{pane_id}",
+        "#{pane_pid}",
+        "#{pane_current_command}",
+        "#{session_name}",
+        "#{pane_tty}",
+        "#{pane_current_path}",
+    )
+)
+
+
+def pane_info(socket_path: str, pane: str) -> dict | None:
+    """The pane, or None when it is gone. (tmux answers an unknown pane with
+    an empty line, so the id is compared.)"""
+    if not shutil.which("tmux"):
+        return None
+    try:
+        proc = tmux(socket_path, "display", "-p", "-t", pane, PANE_FORMAT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parts = proc.stdout.decode(errors="replace").rstrip("\n").split("\t")
+    if proc.returncode != 0 or len(parts) != 6 or parts[0] != pane:
+        return None
+    pane_id, pid, cmd, session, tty, path = parts
+    return {
+        "pane": pane_id,
+        "pid": int(pid) if pid.isdigit() else 0,
+        "cmd": cmd,
+        "session": session,
+        "tty": tty,
+        "path": path,
+    }
+
+
+@dataclass(frozen=True)
+class ProcStat:
+    ppid: int
+    pgrp: int
+    tty_nr: int
+    tpgid: int
+    start: int
+
+
+def proc_stat(pid: int) -> ProcStat | None:
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text()
+    except (OSError, ValueError):
+        return None
+    f = raw[raw.rfind(")") + 2 :].split()
+    try:
+        return ProcStat(int(f[1]), int(f[2]), int(f[4]), int(f[5]), int(f[19]))
+    except (IndexError, ValueError):
+        return None
+
+
+def tool_pid(pane_pid: int) -> int | None:
+    """The AI tool's process, found from a hook it runs: the ancestor of this
+    process that is the pane's own process or a child of it."""
+    cur = os.getppid()
+    for _ in range(40):
+        if cur <= 1:
+            return None
+        if cur == pane_pid:
+            return cur
+        st = proc_stat(cur)
+        if st is None:
+            return None
+        if st.ppid == pane_pid:
+            return cur
+        cur = st.ppid
+    return None
+
+
+def same_tty(tty_nr: int, tty_path: str) -> bool:
+    try:
+        rdev = os.stat(tty_path).st_rdev
+    except OSError:
+        return False
+    major, minor = (tty_nr >> 8) & 0xFFF, (tty_nr & 0xFF) | ((tty_nr >> 12) & 0xFFF00)
+    return (major, minor) == (os.major(rdev), os.minor(rdev))
+
+
+def tool_alive(entry: dict, info: dict) -> bool:
+    """Whether the pane still runs the tool in the foreground: the recorded
+    process (same start time, so not a reused pid) in front on the pane's
+    terminal; without a known process, the pane's command is the tool's."""
+    pid, start = entry.get("pid"), entry.get("started")
+    if isinstance(pid, int) and pid > 0 and Path("/proc/self/stat").exists():
+        st = proc_stat(pid)
+        return bool(st and st.start == start and st.pgrp == st.tpgid and same_tty(st.tty_nr, info["tty"]))
+    tool = TOOLS.get(entry.get("tool", ""))
+    return info["cmd"] in (*(tool.binaries if tool else ()), "node", "bun")
+
+
+def live_event(
+    tool_id: str,
+    kind: str,
+    *,
+    session_id: str = "",
+    cwd: str = "",
+    last_reply: str | None = None,
+    socket_name: str = "",
+    pane: str = "",
+) -> dict | None:
+    """Notes what a tool running in tmux just did. A no-op outside tmux, and
+    never raises: hooks call it."""
+    try:
+        return _live_event(tool_id, kind, session_id, cwd, last_reply, socket_name, pane)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _live_event(tool_id, kind, session_id, cwd, last_reply, socket_name, pane) -> dict | None:
+    where = (socket_of(socket_name), pane) if socket_name and pane else env_pane()
+    if where is None:
+        return None
+    socket_path, pane = where
+    info = pane_info(socket_path, pane)
+    if info is None:
+        return None
+    pid = tool_pid(info["pid"]) if not socket_name else None
+    st = proc_stat(pid) if pid else None
+    key = live_key(socket_path, pane)
+    now = int(time.time())
+    with live_lock():
+        entry = load_entry(key) or {}
+        fresh = (
+            not entry
+            or kind == "launch"
+            or entry.get("tool") != tool_id
+            or (st is not None and (entry.get("pid"), entry.get("started")) not in ((pid, st.start), (None, None)))
+        )
+        if fresh:
+            entry = {"key": key, "tool": tool_id, "state": "waiting", "turn": 0}
+        entry.update(socket=socket_path, pane=pane, updated=now)
+        if st is not None:
+            entry.update(pid=pid, started=st.start)
+        else:
+            entry.setdefault("pid", None)
+            entry.setdefault("started", None)
+        if session_id:
+            entry["session_id"] = session_id
+        entry["cwd"] = cwd or entry.get("cwd") or info["path"]
+        if kind == "start":
+            entry["state"] = "waiting"
+        elif kind == "prompt":
+            # A message `send` typed was counted when it was sent.
+            if entry.pop("pending", None) != entry["turn"]:
+                entry["turn"] += 1
+            entry["state"] = "working"
+        elif kind in ("stop", "codex-turn"):
+            if kind == "codex-turn" and not fresh and entry.pop("pending", None) != entry["turn"]:
+                entry["turn"] += 1  # Codex has no prompt hook: a turn is counted when it ends
+            entry["state"] = "waiting"
+        elif kind == "asking":
+            entry["state"] = "asking"
+        elif kind == "answered":
+            entry["state"] = "working"
+        elif kind == "idle" and entry["state"] != "asking":
+            entry["state"] = "waiting"
+        if last_reply is not None and kind in ("stop", "codex-turn"):
+            entry["last_reply"] = last_reply[:REPLY_CAP]
+        save_entry(entry)
+        return entry
+
+
+def last_assistant_text(transcript: str, tail: int = 256 * 1024) -> str:
+    """Claude Code: the text of the last assistant message, read from the end
+    of the transcript only."""
+    if not transcript:
+        return ""
+    try:
+        with open(transcript, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - tail))
+            lines = f.read().decode(errors="replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        msg = entry.get("message") if isinstance(entry, dict) and entry.get("type") == "assistant" else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, list):
+            text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+            if text.strip():
+                return text
+    return ""
+
+
+def attach_command(entry: dict, session: str) -> str:
+    socket_path = entry["socket"]
+    if os.path.basename(socket_path) == TMUX_SOCKET:
+        return f"tmux -L {TMUX_SOCKET} attach -t {shlex.quote(session)}"
+    return f"tmux -S {shlex.quote(socket_path)} attach -t {shlex.quote(session)}"
+
+
+def checked_entry(key: str) -> tuple[dict, dict] | None:
+    """The entry and its pane, or None, removing an entry whose pane is gone
+    or no longer runs the tool. The caller holds the live lock."""
+    entry = load_entry(key)
+    if entry is None:
+        return None
+    info = pane_info(str(entry.get("socket", "")), str(entry.get("pane", "")))
+    if info is None or not tool_alive(entry, info):
+        with contextlib.suppress(OSError):
+            live_file(key).unlink()
+        return None
+    return entry, info
+
+
+def cmd_live() -> dict:
+    sessions = []
+    if live_dir().is_dir():
+        with live_lock():
+            for p in sorted(live_dir().glob("*.json")):
+                found = checked_entry(p.stem)
+                if found is None:
+                    continue
+                entry, info = found
+                sessions.append(
+                    {
+                        "key": entry["key"],
+                        "tool": entry.get("tool"),
+                        "session_id": entry.get("session_id", ""),
+                        "cwd": portable_path(entry.get("cwd", "")),
+                        "state": entry.get("state"),
+                        "turn": entry.get("turn", 0),
+                        "updated": entry.get("updated", 0),
+                        "last_reply": entry.get("last_reply", ""),
+                        "attach": attach_command(entry, info["session"]),
+                    }
+                )
+    sessions.sort(key=lambda s: s["updated"], reverse=True)
+    return {"ok": True, "sessions": sessions}
+
+
+def clean_message(text: str) -> str:
+    """One trailing newline goes (the message is sent with Enter), and so do
+    control characters other than newline and tab: an escape sequence could
+    end the bracketed paste early."""
+    text = text.replace("\r\n", "\n")
+    if text.endswith("\n"):
+        text = text[:-1]
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
+
+
+def cmd_send(key: str, turn: int, text: str) -> dict:
+    if not valid_key(key):
+        return {"ok": False, "error": "bad key"}
+    text = clean_message(text)
+    if not text.strip():
+        return {"ok": False, "error": "There is nothing to send."}
+    with live_lock():
+        found = checked_entry(key)
+        if found is None:
+            return {"ok": False, "error": "That AI session has ended."}
+        entry, _ = found
+        if entry.get("state") == "asking":
+            return {"ok": False, "error": "The AI is asking something; answer it first."}
+        if entry.get("state") != "waiting":
+            return {"ok": False, "error": "The AI is still working; wait until it finishes."}
+        if entry.get("turn") != turn:
+            return {"ok": False, "error": STALE}
+        entry.update(state="working", turn=turn + 1, pending=turn + 1, updated=int(time.time()))
+        save_entry(entry)
+    socket_path, pane = entry["socket"], entry["pane"]
+    buffer = f"mx-send-{uuid.uuid4().hex[:8]}"
+    try:
+        # The text goes through stdin, never an argument or a shell.
+        steps = [
+            ("load-buffer", "-b", buffer, "-"),
+            ("paste-buffer", "-p", "-d", "-b", buffer, "-t", pane),
+            ("send-keys", "-t", pane, "Enter"),
+        ]
+        for step in steps:
+            if step[0] == "send-keys":
+                time.sleep(SEND_PAUSE)
+            proc = tmux(socket_path, *step, data=text.encode() if step[0] == "load-buffer" else None)
+            if proc.returncode != 0:
+                raise OSError(proc.stderr.decode(errors="replace").strip() or f"tmux {step[0]} failed")
+    except (OSError, subprocess.SubprocessError) as e:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            tmux(socket_path, "delete-buffer", "-b", buffer)
+        with live_lock():
+            now = load_entry(key)
+            if now and now.get("pending") == turn + 1 and now.get("turn") == turn + 1:
+                now.update(state="waiting", turn=turn)
+                now.pop("pending", None)
+                save_entry(now)
+        return {"ok": False, "error": f"Could not type into the session: {e}"}
+    return {"ok": True, "turn": turn + 1}
+
+
+def cmd_screen(key: str, lines: int = 60) -> dict:
+    if not valid_key(key):
+        return {"ok": False, "error": "bad key"}
+    with live_lock():
+        found = checked_entry(key)
+    if found is None:
+        return {"ok": False, "error": "That AI session has ended."}
+    entry, _ = found
+    lines = max(1, min(int(lines), 5000))
+    proc = tmux(entry["socket"], "capture-pane", "-p", "-J", "-t", entry["pane"], "-S", f"-{lines}")
+    if proc.returncode != 0:
+        return {"ok": False, "error": proc.stderr.decode(errors="replace").strip() or "capture failed"}
+    data = proc.stdout
+    if len(data) > SCREEN_CAP:
+        data = data[-SCREEN_CAP:]
+    return {"ok": True, "text": data.decode(errors="ignore")}
+
+
+def cmd_live_register(tool_id: str, socket_name: str, pane: str) -> dict:
+    """Called by the shell function right after it starts a tool without a
+    hook at its start (Codex), so it is listed before its first turn ends.
+    It counts as waiting: when it is in fact busy with a prompt given on its
+    command line, a message sent now waits in its queue."""
+    if tool_id not in TOOLS or (pane and not re.fullmatch(r"%[0-9]+", pane)):
+        return {"ok": False, "error": "bad arguments"}
+    entry = live_event(tool_id, "launch", socket_name=socket_name, pane=pane)
+    return {"ok": entry is not None, "key": entry["key"] if entry else None}
+
+
+# The shell side: our tmux config and a block in ~/.bashrc / ~/.zshrc.
+
+
+def terminfo_has(name: str) -> bool:
+    dirs = [os.environ.get("TERMINFO", ""), str(home() / ".terminfo"), "/etc/terminfo", "/lib/terminfo"]
+    dirs += ["/usr/share/terminfo", "/usr/lib/terminfo", "/usr/share/lib/terminfo"]
+    return any(d and (Path(d) / name[0] / name).exists() for d in dirs)
+
+
+SAFE_PATH = re.compile(r"[A-Za-z0-9_./+-]+")
+
+
+def tmux_conf_text() -> str:
+    term = "tmux-256color" if terminfo_has("tmux-256color") else "screen-256color"
+    lines = [
+        "# Written by multiplex-agent: AI tools started from your shell run here, so",
+        "# the Multiplex app can show them and send them your next message.",
+        "set -g status off",
+        "set -g mouse on",
+        "set -g history-limit 50000",
+        f"set -g default-terminal {term}",
+        "set -s escape-time 10",
+        "set -s extended-keys on",
+    ]
+    exit_dir = str(tmux_exit_dir())
+    if SAFE_PATH.fullmatch(exit_dir):
+        # Keep the tool's exit status for the shell function, then close.
+        lines += [
+            "set -g remain-on-exit on",
+            "set-hook -g pane-died 'run-shell \""
+            f"mkdir -p {exit_dir} && echo #{{pane_dead_status}} > {exit_dir}/#{{q:session_name}}"
+            "\"; kill-pane'",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+SHELL_RUNNER = """\
+__multiplex_tmux() {
+  local tool="$1" bin="$2" conf=@CONF@ agent=@AGENT@ exitdir=@EXITDIR@ n=1 name pane rc
+  shift 2
+  if [ -n "${TMUX-}" ] || [ -n "${MULTIPLEX_NO_TMUX-}" ] || ! [ -t 0 ] || ! [ -t 1 ] \\
+    || ! command -v tmux >/dev/null 2>&1; then
+    command "$bin" "$@"; return
+  fi
+  case $- in *i*) ;; *) command "$bin" "$@"; return ;; esac
+  while tmux -L multiplex -f "$conf" has-session -t "=mx-$tool-$n" 2>/dev/null; do n=$((n + 1)); done
+  name="mx-$tool-$n"
+  rm -f "$exitdir/$name"
+  pane=$(tmux -L multiplex -f "$conf" new-session -d -P -F '#{pane_id}' -s "$name" -c "$PWD" \\
+    -x "${COLUMNS:-80}" -y "${LINES:-24}" -- env PATH="$PATH" "$bin" "$@") || { command "$bin" "$@"; return; }
+  if [ "$tool" = codex ]; then
+    "$agent" live-register codex --socket multiplex --pane "$pane" >/dev/null 2>&1
+  fi
+  tmux -L multiplex -f "$conf" attach-session -t "=$name"
+  if [ -f "$exitdir/$name" ]; then
+    rc=$(cat "$exitdir/$name"); rm -f "$exitdir/$name"; return "${rc:-0}"
+  fi
+  return 0
+}
+"""
+
+
+def shell_function(tool: Tool, binary: str) -> str:
+    direct = "|".join(tool.direct)
+    lines = [f"function {binary} {{", "  local a"]
+    if direct:
+        lines.append(f'  for a in "$@"; do case $a in {direct}) command {binary} "$@"; return ;; esac; done')
+    if tool.subcommands:
+        subs = "|".join(tool.subcommands)
+        lines.append(f'  case ${{1-}} in {subs}) command {binary} "$@"; return ;; esac')
+    lines += [f'  __multiplex_tmux {tool.id} {binary} "$@"', "}"]
+    return "\n".join(lines) + "\n"
+
+
+def rc_block(cfg: dict) -> str:
+    """Shell functions that start each enabled, installed tool in tmux."""
+    q = shlex.quote
+    runner = (
+        SHELL_RUNNER.replace("@CONF@", q(str(tmux_conf_path())))
+        .replace("@AGENT@", q(str(agent_path())))
+        .replace("@EXITDIR@", q(str(tmux_exit_dir())))
+    )
+    funcs = [
+        shell_function(t, b)
+        for t in enabled_tools(cfg)
+        if t.installed()
+        for b in t.binaries
+        if re.fullmatch(r"[A-Za-z0-9_-]+", b)
+    ]
+    return (
+        f"{RC_START} added by Multiplex; `multiplex-agent tmux --off` removes it\n"
+        "# AI tools start in tmux so the Multiplex app can see them and send them a message.\n"
+        "# Set MULTIPLEX_NO_TMUX=1 to start one directly.\n" + runner + "".join(funcs) + RC_END + "\n"
+    )
+
+
+def set_rc_block(path: Path, block: str | None) -> bool:
+    """Puts `block` in the file in place of ours (None removes it). Nothing
+    outside the block is touched. Returns whether the file changed."""
+    target = path.resolve()  # a dotfiles symlink stays a symlink
+    text = file_text(target)
+    m = RC_RE.search(text)
+    if block is None:
+        new = text[: m.start()] + text[m.end() :] if m else text
+    elif m:
+        new = text[: m.start()] + block + text[m.end() :]
+    else:
+        new = text + ("" if not text or text.endswith("\n") else "\n") + block
+    if new == text:
+        return False
+    write_atomic(target, new, mode=target.stat().st_mode & 0o777)
+    return True
+
+
+def set_rc_blocks(cfg: dict | None) -> list[str]:
+    """Our block in the shell startup files that exist (removed with None).
+    Returns the files that hold it."""
+    block = rc_block(cfg) if cfg is not None else None
+    holding = []
+    for name in RC_FILES:
+        path = home() / name
+        if path.is_file():
+            set_rc_block(path, block)
+            if block is not None:
+                holding.append(str(path))
+    return holding
+
+
+def apply_tmux(cfg: dict) -> dict:
+    if cfg.get("tmux"):
+        write_if_changed(tmux_conf_text().encode(), tmux_conf_path())
+        files = set_rc_blocks(cfg)
+    else:
+        files = set_rc_blocks(None)
+    return {"ok": True, "tmux": bool(cfg.get("tmux")), "tmux_missing": not shutil.which("tmux"), "rc_files": files}
+
+
+def cmd_tmux(cfg: dict, on: bool | None) -> dict:
+    if on is not None:
+        cfg["tmux"] = on
+        save_config(cfg)
+        return apply_tmux(cfg)
+    present = [str(home() / n) for n in RC_FILES if RC_START in file_text(home() / n)]
+    return {"ok": True, "tmux": bool(cfg.get("tmux")), "tmux_missing": not shutil.which("tmux"), "rc_files": present}
+
+
+# ---------------------------------------------------------------------------
 # Setup and status
 
 
@@ -1962,6 +2695,9 @@ def cmd_setup(args) -> dict:
             res.update(install_hooks(cfg))
         except SyncError as e:
             return {"ok": False, "error": str(e)}
+    if cfg.get("tmux"):
+        with contextlib.suppress(OSError):
+            res["tmux"] = apply_tmux(cfg)
     link = home() / ".local" / "bin" / "multiplex-agent"
     with contextlib.suppress(OSError):
         link.parent.mkdir(parents=True, exist_ok=True)
@@ -1978,7 +2714,7 @@ def cmd_setup(args) -> dict:
 
 
 def public_config(cfg: dict) -> dict:
-    return {k: cfg.get(k) for k in ("machine", "remote", "sync", "sessions", "days", "relay", "root")} | {
+    return {k: cfg.get(k) for k in ("machine", "remote", "sync", "sessions", "days", "relay", "root", "tmux")} | {
         "key": bool(cfg.get("key")),
         "tools": [t.id for t in enabled_tools(cfg)],
     }
@@ -2017,6 +2753,9 @@ def cmd_tools(cfg: dict, enable: list[str], disable: list[str]) -> dict:
         if hooks_installed() or codex_notify_installed():
             with contextlib.suppress(SyncError, OSError):
                 install_hooks(cfg)
+        if cfg.get("tmux"):
+            with contextlib.suppress(OSError):
+                apply_tmux(cfg)
     return {"ok": True, "tools": tools_list(cfg)}
 
 
@@ -2041,7 +2780,8 @@ def cmd_status(cfg: dict) -> dict:
         "claude": TOOLS["claude"].installed(),
         "tools": [t.id for t in enabled_tools(cfg)],
         "omarchy": is_omarchy(),
-        "last_sync": status.get("last_sync", 0),
+        "last_sync": status.get("last_sync") or None,
+        "last_sync_error": status.get("last_error") or None,
         "last_error": status.get("last_error", ""),
         "pending": len([i for i in inbox_items() if i.get("kind") != "notice"]) if inbox_dir().is_dir() else 0,
     }
@@ -2098,7 +2838,7 @@ def main(argv: list[str] | None = None) -> int:
     sy = sub.add_parser("sync")
     sy.add_argument("--no-push", action="store_true")
     h = sub.add_parser("hook")
-    h.add_argument("event", choices=("session-start", "stop", "ask", "permission", "notify"))
+    h.add_argument("event", choices=("session-start", "prompt", "stop", "ask", "permission", "notify"))
     a = sub.add_parser("askpass")
     a.add_argument("prompt", nargs="?", default="Password:")
     i = sub.add_parser("inbox")
@@ -2127,6 +2867,23 @@ def main(argv: list[str] | None = None) -> int:
     rs = sub.add_parser("restore")
     rs.add_argument("rev")
     rs.add_argument("--path")
+    sm = sub.add_parser("shared")
+    sm.add_argument("action", choices=("get", "set"))
+    sub.add_parser("live")
+    sd = sub.add_parser("send")
+    sd.add_argument("key")
+    sd.add_argument("--turn", type=int, required=True)
+    sc = sub.add_parser("screen")
+    sc.add_argument("key")
+    sc.add_argument("--lines", type=int, default=60)
+    tm = sub.add_parser("tmux")
+    tmg = tm.add_mutually_exclusive_group()
+    tmg.add_argument("--on", dest="on", action="store_true", default=None)
+    tmg.add_argument("--off", dest="on", action="store_false")
+    lr = sub.add_parser("live-register")
+    lr.add_argument("tool")
+    lr.add_argument("--socket", default="")
+    lr.add_argument("--pane", default="")
     hi = sub.add_parser("hub-init")
     hi.add_argument("--path", default="~/multiplex-memory.git")
     hi.add_argument("--pubkey", default="")
@@ -2203,6 +2960,30 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 res = cmd_restore(cfg, args.rev, args.path)
         except (SyncError, subprocess.TimeoutExpired, OSError) as e:
+            res = {"ok": False, "error": str(e)}
+        out(res)
+        return 0 if res.get("ok") else 1
+    elif args.cmd == "shared":
+        try:
+            text = read_stdin_text(SHARED_CAP) if args.action == "set" else None
+            res = cmd_shared_get(cfg) if text is None else cmd_shared_set(cfg, text)
+        except (SyncError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+            res = {"ok": False, "error": str(e)}
+        out(res)
+        return 0 if res.get("ok") else 1
+    elif args.cmd in ("live", "send", "screen", "tmux", "live-register"):
+        try:
+            if args.cmd == "live":
+                res = cmd_live()
+            elif args.cmd == "send":
+                res = cmd_send(args.key, args.turn, read_stdin_text(SEND_CAP))
+            elif args.cmd == "screen":
+                res = cmd_screen(args.key, args.lines)
+            elif args.cmd == "tmux":
+                res = cmd_tmux(cfg, args.on)
+            else:
+                res = cmd_live_register(args.tool, args.socket, args.pane)
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
             res = {"ok": False, "error": str(e)}
         out(res)
         return 0 if res.get("ok") else 1
