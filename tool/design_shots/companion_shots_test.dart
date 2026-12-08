@@ -25,6 +25,7 @@ import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/keys.dart';
+import 'package:multiplex/src/rust/api/ssh.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
@@ -36,13 +37,16 @@ import 'package:multiplex/ui/companion/live_sessions_screen.dart';
 import 'package:multiplex/ui/companion/memory_history_screen.dart';
 import 'package:multiplex/ui/companion/memory_setup_screen.dart';
 import 'package:multiplex/ui/companion/pair_screen.dart';
-import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
 import 'package:multiplex/ui/companion/shared_memory_screen.dart';
+import 'package:multiplex/ui/computers/computer_screen.dart';
+import 'package:multiplex/ui/files/files_screen.dart';
 import 'package:multiplex/ui/hosts/host_editor_screen.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
 import 'package:multiplex/ui/keys/key_creator_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
+import 'package:multiplex/ui/sessions/sessions_screen.dart';
+import 'package:multiplex/ui/snippets/host_picker.dart';
 
 const _out = String.fromEnvironment('SHOTS_DIR', defaultValue: 'build/design_shots');
 
@@ -197,6 +201,47 @@ const _shared =
     '- Never change CPU or GPU clocks.\n';
 
 const _projectMemory = 'claude/projects/~-Work-multiplex/memory/MEMORY.md';
+
+/// Connections already open, for the Sessions tab.
+class _Open extends SessionManager {
+  _Open(super.store, this.open);
+
+  final List<LiveSession> open;
+
+  @override
+  List<LiveSession> get sessions => open;
+
+  @override
+  LiveSession? sessionFor(String hostId) => open.where((s) => s.host.id == hostId).firstOrNull;
+}
+
+/// A connected session that describes itself, as the Sessions card asks.
+class _Linked implements SshSession {
+  _Linked(this.host, {this.up = true});
+
+  final String host;
+  final bool up;
+
+  @override
+  bool isConnected() => up;
+
+  /// Files never open: the connection is gone.
+  @override
+  Future<Never> openFiles() => Completer<Never>().future;
+
+  @override
+  SessionInfo info() => SessionInfo(
+    host: host,
+    port: 22,
+    username: 'amir',
+    hostKey: const HostKeyInfo(algorithm: 'ssh-ed25519', fingerprint: 'SHA256:test', publicKey: 'ssh-ed25519 AAAA test'),
+    kex: 'mlkem768x25519-sha256',
+    postQuantum: true,
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
 
 /// Memory versions over two days from three computers, newest first.
 List<Map<String, dynamic>> _versions() {
@@ -637,6 +682,47 @@ void main() {
 
   testWidgets("a server's menu", (tester) async {
     await shot(tester, 'c30-server-menu', const HostsScreen(), act: () => tester.tap(find.byTooltip('Actions for classa')));
+  });
+
+  testWidgets('sessions', (tester) async {
+    pairedByProgram();
+    sessions = _Open(store, [
+      LiveSession(id: 's1', host: store.host('h1')!, ssh: _Linked('192.168.1.20')),
+      LiveSession(id: 's2', host: store.host('h2')!, ssh: _Linked('95.111.240.187')),
+    ]);
+    await shot(tester, 'c31-sessions', const SessionsScreen());
+    await tester.pumpWidget(const SizedBox());
+    sessions.dispose();
+  });
+
+  testWidgets('sessions · dropped', (tester) async {
+    sessions = _Open(store, [LiveSession(id: 's2', host: store.host('h2')!, ssh: _Linked('95.111.240.187', up: false))]);
+    await shot(tester, 'c31b-sessions-dropped', const SessionsScreen());
+    await tester.pumpWidget(const SizedBox());
+    sessions.dispose();
+  });
+
+  testWidgets('files · dropped', (tester) async {
+    final dropped = LiveSession(id: 's2', host: store.host('h2')!, ssh: _Linked('95.111.240.187', up: false));
+    sessions = _Open(store, [dropped]);
+    await shot(tester, 'c34-files-dropped', TickerMode(enabled: false, child: FilesScreen(session: dropped)));
+    await tester.pumpWidget(const SizedBox());
+    sessions.dispose();
+  });
+
+  testWidgets('running AIs · none yet', (tester) async {
+    final agent = CompanionAgent((c) async => c.endsWith(' live') ? _json({'ok': true, 'sessions': []}) : _omarchy(c));
+    await shot(tester, 'c32-running-ais-none', LiveSessionsScreen(agent: agent, machineName: 'omarchy', host: store.host('h1')));
+  });
+
+  testWidgets('pick a computer or server', (tester) async {
+    pairedByProgram();
+    await shot(
+      tester,
+      'c33-host-picker',
+      Builder(builder: (context) => Scaffold(body: TextButton(onPressed: () => HostPicker.pick(context, title: 'Run on which computer or server?'), child: const Text('Run')))),
+      act: () => tester.tap(find.text('Run')),
+    );
   });
 
   testWidgets('home · add', (tester) async {
