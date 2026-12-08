@@ -45,6 +45,8 @@ import 'package:multiplex/ui/hosts/host_editor_screen.dart';
 import 'package:multiplex/ui/keyboard/keyboard_settings.dart';
 import 'package:multiplex/ui/keyboard/keyboard_settings_screen.dart';
 import 'package:multiplex/ui/home/home_shell.dart';
+import 'package:multiplex/ui/keys/keychain_screen.dart';
+import 'package:multiplex/ui/snippets/snippets_screen.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
 import 'package:multiplex/ui/keys/key_creator_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
@@ -718,6 +720,51 @@ void main() {
       });
     });
   }
+
+  /// [screen] as it opens from Settings › Tools: pushed, with a back arrow.
+  Future<void> fromTools(WidgetTester tester, String name, Widget screen, {Future<void> Function()? then}) =>
+      shot(tester, name, const Scaffold(), act: () async {
+        unawaited(tester.state<NavigatorState>(find.byType(Navigator).first).push(MaterialPageRoute<void>(builder: (_) => screen)));
+        await tester.pumpAndSettle();
+        if (then != null) await then();
+      });
+
+  void fillTools() {
+    // Snippets: the app's own examples are there already.
+    for (final (id, name) in [('k1', 'Omarchy phone key'), ('k2', 'classa')]) {
+      store.saveKey(StoredKey(
+        id: id,
+        name: name,
+        privatePem: '',
+        publicOpenssh: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGx $name',
+        fingerprint: 'SHA256:4f2cX0d1q9TzVbY8mPZ3hQ7cJk2Lr5uN6wE1aS0dFgH',
+        algorithm: 'ed25519',
+        createdAt: DateTime(2026, 11, 20),
+      ));
+    }
+    for (final (host, port) in [('95.111.240.187', 22), ('192.168.1.20', 22)]) {
+      store.trustHostKey(host, port, const HostKeyInfo(algorithm: 'ssh-ed25519', fingerprint: 'SHA256:pQ1xY7mZ0cJ3kL9vT2bN8rW4sE6uH5aD1fG0iO2nM3', publicKey: 'ssh-ed25519 AAAA'));
+    }
+  }
+
+  testWidgets('tools · snippets', (tester) async {
+    fillTools();
+    await fromTools(tester, 'c39-snippets', const SnippetsScreen());
+  });
+
+  for (final (i, name) in [(0, 'c40-keychain-keys'), (1, 'c40b-keychain-codes'), (2, 'c40c-keychain-known-hosts')]) {
+    testWidgets('tools · keychain $i', (tester) async {
+      fillTools();
+      await fromTools(tester, name, const KeychainScreen(), then: () async {
+        await tester.tap(find.byType(Tab).at(i));
+        await tester.pumpAndSettle();
+      });
+    });
+  }
+
+  testWidgets('open now · all, nothing open', (tester) async {
+    await fromTools(tester, 'c41-sessions-empty', const SessionsScreen());
+  });
 
   testWidgets('settings · tools', (tester) async {
     await shot(tester, 'c38-settings-tools', const HomeShell(), act: () => tester.tap(find.text('Settings').last));
