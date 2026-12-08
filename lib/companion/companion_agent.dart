@@ -4,6 +4,7 @@ import 'dart:io' show gzip;
 import '../src/rust/api/ssh_types.dart';
 import 'companion_requests.dart';
 import 'companion_settings.dart';
+import 'live_sessions.dart';
 import 'memory_history.dart';
 
 /// Runs one command on the computer and returns what it printed.
@@ -35,6 +36,8 @@ class AgentStatus {
     required this.lastSync,
     required this.lastError,
     required this.pending,
+    this.tools = const [],
+    this.tmux = false,
   });
 
   final String version;
@@ -47,19 +50,44 @@ class AgentStatus {
   final bool claude;
   final bool omarchy;
   final DateTime? lastSync;
+
+  /// Why the last sync failed; empty when it worked.
   final String lastError;
   final int pending;
 
-  factory AgentStatus.fromJson(Map<String, dynamic> j) => AgentStatus(
-    version: j['version'] as String? ?? '',
-    machine: j['machine'] as String? ?? '',
-    hooks: j['hooks'] == true,
-    claude: j['claude'] == true,
-    omarchy: j['omarchy'] == true,
-    lastSync: _time(j['last_sync']),
-    lastError: j['last_error'] as String? ?? '',
-    pending: (j['pending'] as num?)?.toInt() ?? 0,
-  );
+  /// The AI tools the companion looks after there, by id.
+  final List<String> tools;
+
+  /// AI tools start inside tmux there, so the phone can message them.
+  final bool tmux;
+
+  /// "Synced 2 min ago" or "Never synced".
+  String syncLabel({DateTime? now}) => lastSync == null ? 'Never synced' : 'Synced ${ago(lastSync!, now: now)}';
+
+  factory AgentStatus.fromJson(Map<String, dynamic> j) {
+    final config = j['config'];
+    return AgentStatus(
+      version: j['version'] as String? ?? '',
+      machine: j['machine'] as String? ?? '',
+      hooks: j['hooks'] == true,
+      claude: j['claude'] == true,
+      omarchy: j['omarchy'] == true,
+      lastSync: _time(j['last_sync']),
+      lastError: (j['last_sync_error'] ?? j['last_error']) as String? ?? '',
+      pending: (j['pending'] as num?)?.toInt() ?? 0,
+      tools: [for (final t in (j['tools'] as List? ?? const [])) '$t'],
+      tmux: config is Map && config['tmux'] == true,
+    );
+  }
+}
+
+/// How long ago [t] was, shortly: "just now", "2 min ago", "3 h ago".
+String ago(DateTime t, {DateTime? now}) {
+  final d = (now ?? DateTime.now()).difference(t);
+  if (d.inMinutes < 1) return 'just now';
+  if (d.inHours < 1) return '${d.inMinutes} min ago';
+  if (d.inDays < 1) return '${d.inHours} h ago';
+  return '${d.inDays} d ago';
 }
 
 /// A Claude session, on this or another computer, that can be continued.
@@ -131,8 +159,22 @@ class CompanionAgent {
   /// would be awkward to quote (JSON, passwords, keys).
   static String _base64Pipe(String text) => 'printf %s ${base64.encode(utf8.encode(text))} | base64 -d';
 
+  /// Input larger than this goes as a file when it can: one shell word
+  /// (the whole command, for `sh -c`) may not exceed 128 KB on Linux.
+  static const _bigInput = 64 * 1024;
+
   Future<Map<String, dynamic>> _call(String args, {String? input, bool allowFailure = false}) async {
-    final command = input == null ? '$program $args' : '${_base64Pipe(input)} | $program $args';
+    var command = input == null ? '$program $args' : '${_base64Pipe(input)} | $program $args';
+    final write = writeSecret;
+    if (input != null && write != null && input.length > _bigInput ~/ 4) {
+      final bytes = utf8.encode(input).length;
+      if (bytes > _bigInput) {
+        final file = '.local/state/multiplex/input-${DateTime.now().microsecondsSinceEpoch}';
+        await _run('umask 077 && mkdir -p "\$HOME/.local/state/multiplex"');
+        await write(file, input);
+        command = '$program $args < "\$HOME/$file"; rm -f "\$HOME/$file"';
+      }
+    }
     final ExecOutput result;
     try {
       result = await _run(command);
@@ -297,6 +339,48 @@ class CompanionAgent {
     final only = path == null ? '' : ' --path ${quote(path)}';
     return RestoreResult.fromJson(await _call('restore ${quote(rev)}$only'));
   }
+
+  /// The memory every AI tool reads on every computer
+  /// (shared/MEMORY.md in the hub).
+  Future<String> sharedGet() async => (await _call('shared get'))['text'] as String? ?? '';
+
+  /// Replaces the shared memory with [text] (empty ends it) and syncs it, so
+  /// every computer puts it in each AI tool's instructions. Returns the new
+  /// version.
+  Future<String> sharedSet(String text) async => (await _call('shared set', input: text))['rev'] as String? ?? '';
+
+  /// The AI tools the companion knows, and which it looks after here.
+  Future<List<AiTool>> tools() async => AiTool.listFrom(await _call('tools'));
+
+  /// Turns the companion on or off for one AI tool here.
+  Future<List<AiTool>> setTool(String id, bool on) async =>
+      AiTool.listFrom(await _call('tools --${on ? 'enable' : 'disable'} ${quote(id)}'));
+
+  /// Whether AI tools start inside tmux here.
+  Future<TmuxState> tmux() async => TmuxState.fromJson(await _call('tmux'));
+
+  Future<TmuxState> setTmux(bool on) async => TmuxState.fromJson(await _call('tmux --${on ? 'on' : 'off'}'));
+
+  /// The AI sessions running in tmux here, newest first.
+  Future<List<RunningAi>> live() async {
+    final json = await _call('live');
+    return [
+      for (final s in (json['sessions'] as List? ?? const []))
+        if (s is Map) RunningAi.fromJson(s.cast<String, dynamic>()),
+    ];
+  }
+
+  /// Types [text] into the running AI [key], if it is still at [turn] (what
+  /// the user saw). The text goes on stdin, never through the shell. Returns
+  /// the next turn.
+  Future<int> send(String key, int turn, String text) async {
+    final json = await _call('send ${quote(key)} --turn $turn', input: text);
+    return (json['turn'] as num?)?.toInt() ?? turn + 1;
+  }
+
+  /// The last [lines] lines of the running AI's terminal.
+  Future<String> screen(String key, {int lines = 60}) async =>
+      (await _call('screen ${quote(key)} --lines $lines'))['text'] as String? ?? '';
 
   /// One Omarchy desktop action; see the agent's `desktop` command.
   Future<Map<String, dynamic>> desktop(String action, [String? value, String? input]) =>

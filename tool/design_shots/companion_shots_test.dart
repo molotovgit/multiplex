@@ -17,6 +17,7 @@ import 'package:multiplex/companion/companion_agent.dart';
 import 'package:multiplex/companion/companion_scope.dart';
 import 'package:multiplex/companion/companion_service.dart';
 import 'package:multiplex/companion/companion_settings.dart';
+import 'package:multiplex/companion/live_sessions.dart';
 import 'package:multiplex/companion/memory_history.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';
@@ -29,10 +30,12 @@ import 'package:multiplex/ui/companion/companion_layer.dart';
 import 'package:multiplex/ui/companion/companion_screen.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
+import 'package:multiplex/ui/companion/live_sessions_screen.dart';
 import 'package:multiplex/ui/companion/memory_history_screen.dart';
 import 'package:multiplex/ui/companion/memory_setup_screen.dart';
 import 'package:multiplex/ui/companion/pair_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
+import 'package:multiplex/ui/companion/shared_memory_screen.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
 import 'package:multiplex/ui/settings/settings_screen.dart';
@@ -76,10 +79,17 @@ Future<ExecOutput> _omarchy(String c) async {
       'claude': true,
       'omarchy': true,
       'last_sync': DateTime.now().millisecondsSinceEpoch ~/ 1000 - 120,
-      'last_error': '',
+      'last_sync_error': null,
+      'tools': ['claude', 'codex'],
+      'config': {'tmux': true},
       'pending': 0,
     });
   }
+  if (c.endsWith(' tools')) return _json({'ok': true, 'tools': _tools});
+  if (c.endsWith(' tmux')) return _json({'ok': true, 'tmux': true, 'tmux_missing': false, 'rc_files': <String>[]});
+  if (c.endsWith(' live')) return _json({'ok': true, 'sessions': _running()});
+  if (c.contains(' screen ')) return _json({'ok': true, 'text': _screen});
+  if (c.endsWith(' shared get')) return _json({'ok': true, 'text': _shared});
   if (c.contains("desktop 'themes'")) {
     return _json({
       'ok': true,
@@ -114,6 +124,73 @@ Future<ExecOutput> _omarchy(String c) async {
   if (c.contains(' show ')) return _json(_memoryFile);
   return _json({'ok': true});
 }
+
+const _tools = [
+  {'id': 'claude', 'label': 'Claude Code', 'installed': true, 'enabled': true, 'memory': true, 'relay': true},
+  {'id': 'codex', 'label': 'Codex', 'installed': true, 'enabled': true, 'memory': true, 'relay': true},
+  {'id': 'gemini', 'label': 'Gemini CLI', 'installed': true, 'enabled': false, 'memory': true},
+];
+
+List<Map<String, dynamic>> _running() {
+  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+  Map<String, dynamic> ai(String key, String tool, String cwd, String state, int turn, int ago, String reply) => {
+    'key': key,
+    'tool': tool,
+    'session_id': key,
+    'cwd': cwd,
+    'state': state,
+    'turn': turn,
+    'updated': now - ago,
+    'last_reply': reply,
+    'attach': 'tmux -L multiplex attach -t $key',
+  };
+  return [
+    ai(
+      'mx-claude-1',
+      'claude',
+      '~/Work/multiplex',
+      'waiting',
+      3,
+      40,
+      'Done: the tunnel list now groups by host, and the 14 widget tests pass. Want me to open a PR?',
+    ),
+    ai('mx-codex-1', 'codex', '~/Work/multiplex/rust', 'working', 1, 8, ''),
+    ai(
+      'mx-claude-2',
+      'claude',
+      '~/srv/recruiting',
+      'asking',
+      5,
+      90,
+      'The migration drops the old leads table. Should I back it up first?',
+    ),
+  ];
+}
+
+const _screen =
+    '> Group the tunnel list by host and keep the order stable\n'
+    '\n'
+    '● Read lib/ui/tunnels/tunnels_screen.dart\n'
+    '● Update(lib/ui/tunnels/tunnels_screen.dart)\n'
+    '  └  Updated with 38 additions and 12 removals\n'
+    '● Bash(flutter test test/tunnels_test.dart)\n'
+    '  └  00:03 +14: All tests passed!\n'
+    '\n'
+    '● Done: the tunnel list now groups by host, and the\n'
+    '  14 widget tests pass. Want me to open a PR?\n'
+    '\n'
+    '╭──────────────────────────────────────────────╮\n'
+    '│ >                                            │\n'
+    '╰──────────────────────────────────────────────╯\n'
+    '  ? for shortcuts\n';
+
+const _shared =
+    '# Shared with every AI\n'
+    '\n'
+    '- I am Amir; answer briefly, no emojis.\n'
+    '- Commit only as molotovgit; never add AI credit lines.\n'
+    '- Run flutter inside a memory-capped unit; the PC has 7 GB.\n'
+    '- Never change CPU or GPU clocks.\n';
 
 const _projectMemory = 'claude/projects/~-Work-multiplex/memory/MEMORY.md';
 
@@ -259,7 +336,7 @@ void main() {
     await tester.pump(const Duration(seconds: 15));
   }
 
-  void ask(List<Map<String, dynamic>> requests) {
+  void ask(List<Map<String, dynamic>> requests, {bool status = false}) {
     var given = false;
     companion.watch(
       's',
@@ -270,6 +347,7 @@ void main() {
           given = true;
           return Future.value(_json({'requests': requests, 'notices': <Object>[]}));
         }
+        if (status) return _omarchy(c);
         return Future.value(_json({'ok': true}));
       }),
     );
@@ -390,6 +468,15 @@ void main() {
     await shot(tester, 'c07-companion', panel());
   });
 
+  testWidgets('companion screen · AI tools', (tester) async {
+    await shot(
+      tester,
+      'c07b-companion-ai-tools',
+      panel(),
+      act: () => tester.scrollUntilVisible(find.text('Running AIs'), 300),
+    );
+  });
+
   testWidgets('companion screen · not set up', (tester) async {
     store.updateCompanion(const CompanionSettings(onboarded: true));
     await shot(tester, 'c08-companion-not-set-up', panel());
@@ -446,7 +533,7 @@ void main() {
 
   testWidgets('AI tab · in use', (tester) async {
     store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
-    ask([question]);
+    ask([question], status: true);
     await shot(tester, 'c15-ai-tab', const AiHomeScreen());
   });
 
@@ -462,6 +549,30 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+  });
+
+  testWidgets('running AIs', (tester) async {
+    await shot(tester, 'c18-running-ais', LiveSessionsScreen(agent: CompanionAgent(_omarchy), machineName: 'omarchy'));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a running AI', (tester) async {
+    await shot(
+      tester,
+      'c19-live-session',
+      LiveSessionScreen(
+        agent: CompanionAgent(_omarchy),
+        ai: RunningAi.fromJson(_running().first),
+        toolLabel: 'Claude Code',
+      ),
+      act: () => tester.enterText(find.byType(TextField), 'Yes, open the PR against main'),
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('shared memory', (tester) async {
+    companion.watch('s', 'h1', CompanionAgent(_omarchy));
+    await shot(tester, 'c20-shared-memory', const SharedMemoryScreen());
   });
 
   testWidgets('pair a computer', (tester) async {

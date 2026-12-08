@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/app_scope.dart';
+import '../../companion/companion_agent.dart';
 import '../../companion/companion_scope.dart';
 import '../../companion/companion_service.dart';
 import '../../companion/companion_settings.dart';
@@ -11,13 +12,28 @@ import 'companion_screen.dart';
 import 'inbox_sheet.dart';
 import 'memory_setup_screen.dart';
 import 'pair_screen.dart';
+import 'shared_memory_screen.dart';
 
 /// The AI tab: everything that makes this phone the companion of the
 /// user's computers, in the order it is set up and used. Memory backup
 /// first, then the computers that share it, then what the AI needs from
 /// the phone.
-class AiHomeScreen extends StatelessWidget {
+class AiHomeScreen extends StatefulWidget {
   const AiHomeScreen({super.key});
+
+  @override
+  State<AiHomeScreen> createState() => _AiHomeScreenState();
+}
+
+class _AiHomeScreenState extends State<AiHomeScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // When each computer last synced, for the computer list.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) CompanionScope.read(context)?.refreshStatuses().ignore();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,16 +50,20 @@ class AiHomeScreen extends StatelessWidget {
     final backedUp = settings.hub != MemoryHub.none;
     return Scaffold(
       appBar: AppBar(title: const Text('AI')),
-      body: ContentWidth(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 96),
-          children: [
-            if (!backedUp || computers.isEmpty) _GetStarted(backedUp: backedUp, computers: computers.length),
-            if (companion.pending.isNotEmpty) _Waiting(count: companion.pending.length),
-            _MemorySection(settings: settings, companion: companion),
-            _ComputersSection(computers: computers, watching: companion.watching),
-            _PhoneSection(settings: settings, companion: companion),
-          ],
+      body: RefreshIndicator(
+        onRefresh: companion.refreshStatuses,
+        child: ContentWidth(
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.only(bottom: 96),
+            children: [
+              if (!backedUp || computers.isEmpty) _GetStarted(backedUp: backedUp, computers: computers.length),
+              if (companion.pending.isNotEmpty) _Waiting(count: companion.pending.length),
+              _MemorySection(settings: settings, companion: companion),
+              _ComputersSection(computers: computers, watching: companion.watching, statuses: companion.statuses),
+              _PhoneSection(settings: settings, companion: companion),
+            ],
+          ),
         ),
       ),
     );
@@ -198,7 +218,40 @@ class _MemorySection extends StatelessWidget {
               ? (on) => _save(context, companion, settings.copyWith(syncSessions: on))
               : null,
         ),
+        ListTile(
+          leading: const Icon(Icons.edit_note),
+          title: const Text('Shared memory'),
+          subtitle: const Text('Notes every AI tool reads, on every computer'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => SharedMemoryScreen.open(context),
+        ),
+        ListTile(
+          leading: const Icon(Icons.cloud_sync),
+          title: const Text('Sync all now'),
+          subtitle: const Text('Bring every connected computer in step'),
+          enabled: settings.memorySync,
+          onTap: () => _syncAll(context),
+        ),
       ],
+    );
+  }
+
+  Future<void> _syncAll(BuildContext context) async {
+    final count = companion.connectedAgents.length;
+    if (count == 0) {
+      Toast.show(context, 'No companion computer is connected');
+      return;
+    }
+    Toast.show(context, 'Syncing $count computer${count == 1 ? '' : 's'}…');
+    final result = await companion.syncAll();
+    if (!context.mounted) return;
+    final synced = result.synced == 1 ? '1 computer' : '${result.synced} computers';
+    Toast.show(
+      context,
+      result.failed.isEmpty
+          ? 'Synced $synced'
+          : 'Synced ${result.synced} of $count · ${result.failed.first}'
+                '${result.failed.length > 1 ? ' (and ${result.failed.length - 1} more)' : ''}',
     );
   }
 }
@@ -206,10 +259,13 @@ class _MemorySection extends StatelessWidget {
 /// The computers that share the memory; each opens its own page with
 /// Continue work, memory history, root by fingerprint and desktop actions.
 class _ComputersSection extends StatelessWidget {
-  const _ComputersSection({required this.computers, required this.watching});
+  const _ComputersSection({required this.computers, required this.watching, this.statuses = const {}});
 
   final List<Host> computers;
   final Set<String> watching;
+
+  /// What each computer last reported, by host id.
+  final Map<String, AgentStatus> statuses;
 
   /// Adds a computer: by its QR code, or from the saved hosts, then sets
   /// it up as a companion.
@@ -260,7 +316,12 @@ class _ComputersSection extends StatelessWidget {
         ListTile(
           leading: Icon(watching.contains(h.id) ? Icons.computer : Icons.computer_outlined),
           title: Text(h.title),
-          subtitle: Text(watching.contains(h.id) ? 'Connected · asks this phone' : 'Companion · not connected'),
+          subtitle: Text(
+            [
+              watching.contains(h.id) ? 'Connected · asks this phone' : 'Companion · not connected',
+              if (statuses[h.id]?.lastSync case final t?) 'synced ${ago(t)}',
+            ].join(' · '),
+          ),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => CompanionScreen.open(context, h),
         ),

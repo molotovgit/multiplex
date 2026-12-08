@@ -5,12 +5,14 @@ import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../companion/companion_agent.dart';
 import '../../companion/companion_scope.dart';
+import '../../companion/live_sessions.dart';
 import '../../data/models.dart';
 import '../../sessions/session_manager.dart';
 import '../common/widgets.dart';
 import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
 import 'continue_work_screen.dart';
+import 'live_sessions_screen.dart';
 import 'memory_history_screen.dart';
 import 'root_password_dialog.dart';
 
@@ -92,6 +94,8 @@ class CompanionPanel extends StatefulWidget {
 
 class _CompanionPanelState extends State<CompanionPanel> {
   AgentStatus? _status;
+  List<AiTool>? _tools;
+  TmuxState? _tmux;
   List<String> _themes = const [];
   String _theme = '';
   double? _volume;
@@ -116,13 +120,30 @@ class _CompanionPanelState extends State<CompanionPanel> {
   }
 
   Future<void> _refresh() async {
+    final companion = CompanionScope.read(context);
     try {
       final status = await _agent.status();
+      companion?.noteStatus(widget.host.id, status);
       if (mounted) setState(() => _status = status);
+      await _loadTools();
       if (status.omarchy) await _loadDesktop();
     } on AgentError {
       // Not installed yet: the setup button says so.
       if (mounted) setState(() => _status = null);
+    }
+  }
+
+  Future<void> _loadTools() async {
+    try {
+      final tools = await _agent.tools();
+      final tmux = await _agent.tmux();
+      if (!mounted) return;
+      setState(() {
+        _tools = tools;
+        _tmux = tmux;
+      });
+    } on AgentError {
+      // An older agent: no tool switches.
     }
   }
 
@@ -221,14 +242,10 @@ class _CompanionPanelState extends State<CompanionPanel> {
               const SectionHeader('AI memory'),
               ListTile(
                 leading: const Icon(Icons.sync),
-                title: Text(
-                  companion.memorySync
-                      ? (status.lastSync == null ? 'Not synced yet' : 'Synced ${_ago(status.lastSync!)}')
-                      : 'Sync is off',
-                ),
+                title: Text(companion.memorySync ? status.syncLabel() : 'Sync is off'),
                 subtitle: status.lastError.isNotEmpty
                     ? Text(status.lastError, style: TextStyle(color: colors.danger))
-                    : Text(status.claude ? 'Claude Code is installed' : 'Claude Code is not installed here'),
+                    : null,
                 trailing: TextButton(
                   onPressed: _busy != null || !companion.memorySync
                       ? null
@@ -260,6 +277,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _busy != null ? null : _rootPassword,
               ),
+              ..._aiTools(colors),
             ],
             if (_enrolled && (status?.omarchy ?? false)) ..._omarchy(colors),
             if (_enrolled) ...[
@@ -285,6 +303,76 @@ class _CompanionPanelState extends State<CompanionPanel> {
         ),
       ),
     );
+  }
+
+  /// The AI tools the companion looks after here, whether they start in
+  /// tmux so the phone can message them, and the ones running now.
+  List<Widget> _aiTools(AppColors colors) {
+    final tools = [...?_tools?.where((t) => t.shown)];
+    final tmux = _tmux;
+    final relayed = [
+      for (final t in tools)
+        if (t.enabled && t.installed && t.relay) t.label,
+    ];
+    final names = switch (relayed.length) {
+      0 => 'your AI tools',
+      1 => relayed.single,
+      _ => '${relayed.sublist(0, relayed.length - 1).join(', ')} and ${relayed.last}',
+    };
+    return [
+      const SectionHeader('AI tools'),
+      for (final t in tools)
+        SwitchListTile(
+          secondary: const Icon(Icons.smart_toy_outlined),
+          title: Text(t.label),
+          subtitle: Text(_toolNote(t)),
+          value: t.enabled,
+          onChanged: _busy != null
+              ? null
+              : (on) => _do('Saving…', () async {
+                  final next = await _agent.setTool(t.id, on);
+                  if (mounted) setState(() => _tools = next);
+                }),
+        ),
+      if (tmux != null) ...[
+        SwitchListTile(
+          secondary: const Icon(Icons.terminal),
+          title: const Text('Let the phone message my AIs'),
+          subtitle: Text(
+            'Starts $names inside tmux, so they can get messages from this phone and keep running when the '
+            'window closes',
+          ),
+          value: tmux.on,
+          onChanged: _busy != null || (tmux.missing && !tmux.on)
+              ? null
+              : (on) => _do('Saving…', () async {
+                  final next = await _agent.setTmux(on);
+                  if (mounted) setState(() => _tmux = next);
+                }),
+        ),
+        if (tmux.missing)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: NoticeBox(tone: NoticeTone.warning, text: 'Install tmux on this computer first'),
+          ),
+      ],
+      ListTile(
+        leading: const Icon(Icons.forum_outlined),
+        title: const Text('Running AIs'),
+        subtitle: const Text('Watch them work and message them'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => LiveSessionsScreen.open(context, _agent, widget.host.title),
+      ),
+    ];
+  }
+
+  static String _toolNote(AiTool t) {
+    if (!t.installed) return 'Not installed here';
+    if (!t.enabled) return 'Off: left alone';
+    final does = [if (t.memory) 'shares memory', if (t.relay) 'asks this phone', if (t.sessions) 'continues anywhere'];
+    if (does.isEmpty) return 'On';
+    final line = does.join(', ');
+    return '${line[0].toUpperCase()}${line.substring(1)}';
   }
 
   List<Widget> _omarchy(AppColors colors) => [
@@ -380,14 +468,6 @@ class _CompanionPanelState extends State<CompanionPanel> {
       ),
     ),
   ];
-
-  static String _ago(DateTime t) {
-    final d = DateTime.now().difference(t);
-    if (d.inMinutes < 1) return 'just now';
-    if (d.inHours < 1) return '${d.inMinutes} min ago';
-    if (d.inDays < 1) return '${d.inHours} h ago';
-    return '${d.inDays} d ago';
-  }
 }
 
 class _Action extends StatelessWidget {

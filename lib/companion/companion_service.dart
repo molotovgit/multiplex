@@ -62,6 +62,52 @@ class CompanionService extends ChangeNotifier {
   /// Computers being watched for questions right now, by host id.
   Set<String> get watching => {for (final w in _watchers.values) w.hostId};
 
+  /// The agent on every connected companion computer, by host id: each
+  /// open session to one, and every computer being watched.
+  Map<String, CompanionAgent> get connectedAgents => {
+    for (final s in _sessions.sessions)
+      if (settings.isMachine(s.host.id)) s.host.id: agentFor(s),
+    for (final w in _watchers.values) w.hostId: w.agent,
+  };
+
+  final _statuses = <String, AgentStatus>{};
+
+  /// The last status heard from each computer, by host id.
+  Map<String, AgentStatus> get statuses => Map.unmodifiable(_statuses);
+
+  /// Remembers what [hostId]'s agent last reported.
+  void noteStatus(String hostId, AgentStatus status) {
+    _statuses[hostId] = status;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Asks every connected computer for its status.
+  Future<void> refreshStatuses() async {
+    await Future.wait([
+      for (final MapEntry(key: id, value: agent) in connectedAgents.entries)
+        agent.status().then((s) => _statuses[id] = s).then<void>((_) {}, onError: (_) {}),
+    ]);
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Syncs the memory on every connected computer, one after another (each
+  /// brings in what the one before shared). Returns how many synced, and
+  /// why the others did not, as "computer: reason".
+  Future<({int synced, List<String> failed})> syncAll() async {
+    var synced = 0;
+    final failed = <String>[];
+    for (final MapEntry(key: id, value: agent) in connectedAgents.entries) {
+      try {
+        await agent.sync();
+        synced++;
+      } catch (e) {
+        failed.add('${_store.host(id)?.title ?? id}: $e');
+      }
+    }
+    await refreshStatuses();
+    return (synced: synced, failed: failed);
+  }
+
   /// The agent on a live session's computer.
   CompanionAgent agentFor(LiveSession session) => CompanionAgent(
     (command) => session.ssh.exec(command: command, maxBytes: _maxBytes),
