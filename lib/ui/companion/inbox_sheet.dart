@@ -24,7 +24,7 @@ class InboxSheet extends StatefulWidget {
 
   /// Opens the sheet; with app lock on, only after the owner unlocks.
   static Future<void> open(BuildContext context, {DeviceUnlock unlock = const DeviceUnlock()}) async {
-    if (AppScope.store(context).settings.appLock && !await _confirm(context, unlock, 'Answer Claude')) return;
+    if (AppScope.store(context).settings.appLock && !await _confirm(context, unlock, 'Answer the AI')) return;
     if (!context.mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -83,7 +83,7 @@ class _InboxSheetState extends State<InboxSheet> {
         controller: scroll,
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Text('Claude needs you', style: text.titleLarge),
+          Text('Your AI needs you', style: text.titleLarge),
           const SizedBox(height: 12),
           if (pending.isEmpty)
             const EmptyState(icon: Icons.task_alt, title: 'All answered', message: 'Nothing is waiting for you.')

@@ -71,7 +71,7 @@ class InboxPill extends StatelessWidget {
                       Icon(Icons.smart_toy_outlined, color: colors.onAccent, size: 20),
                       const SizedBox(width: 8),
                       Text(
-                        count == 1 ? 'Claude needs you' : 'Claude needs you · $count',
+                        count == 1 ? 'Your AI needs you' : 'Your AI needs you · $count',
                         style: TextStyle(color: colors.onAccent, fontWeight: FontWeight.w600),
                       ),
                     ],

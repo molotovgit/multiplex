@@ -54,7 +54,7 @@ class _RootPasswordDialogState extends State<RootPasswordDialog> {
     content: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const HelpText('When Claude runs sudo, the phone asks for your fingerprint and fills this in.'),
+        const HelpText('When the AI runs sudo, the phone asks for your fingerprint and fills this in.'),
         const SizedBox(height: 12),
         TextField(
           controller: _password,

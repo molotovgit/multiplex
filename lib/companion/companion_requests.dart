@@ -86,7 +86,7 @@ class CompanionRequest {
   /// The title on the phone.
   String get title => switch (kind) {
     RequestKind.question =>
-      questions.length == 1 ? questions.first.question : 'Claude has ${questions.length} questions',
+      questions.length == 1 ? questions.first.question : 'The AI has ${questions.length} questions',
     RequestKind.permission => 'Allow $tool?',
     RequestKind.sudo => 'Run as root?',
   };

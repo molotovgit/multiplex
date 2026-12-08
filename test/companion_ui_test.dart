@@ -137,7 +137,7 @@ void main() {
       expect(find.text('Add this deploy key on GitHub'), findsOneWidget);
       expect(find.text('ssh-ed25519 AAAAsync multiplex-memory'), findsOneWidget);
       expect(keys.made, 1);
-      expect(store.keys.single.name, 'Claude memory sync');
+      expect(store.keys.single.name, 'AI memory sync');
 
       await tester.tap(find.text('Carry sessions too'));
       await tester.pumpAndSettle();
@@ -154,7 +154,7 @@ void main() {
 
     testWidgets('first run: "Not now" lets the user in and does not ask again', (tester) async {
       await show(tester, const CompanionFirstRun(child: Scaffold(body: Text('home'))));
-      expect(find.text('Your Claude, on every computer'), findsOneWidget);
+      expect(find.text('Your AI, on every computer'), findsOneWidget);
       await tester.tap(find.text('Not now'));
       await tester.pumpAndSettle();
       expect(find.text('home'), findsOneWidget);
@@ -162,7 +162,7 @@ void main() {
       expect(store.companion.hub, MemoryHub.none);
 
       await show(tester, const CompanionFirstRun(child: Scaffold(body: Text('again'))));
-      expect(find.text('Your Claude, on every computer'), findsNothing);
+      expect(find.text('Your AI, on every computer'), findsNothing);
     });
 
     testWidgets('a server hub needs a saved server', (tester) async {
@@ -211,11 +211,11 @@ void main() {
 
     testWidgets('the pill counts questions without showing them, and opens the answers', (tester) async {
       await show(tester, const Scaffold(body: Text('home')));
-      expect(find.textContaining('Claude needs you'), findsNothing);
+      expect(find.textContaining('Your AI needs you'), findsNothing);
       await watch(tester, [question, permission]);
-      expect(find.text('Claude needs you · 2'), findsOneWidget);
+      expect(find.text('Your AI needs you · 2'), findsOneWidget);
       expect(find.text('Which database?'), findsNothing);
-      await tester.tap(find.text('Claude needs you · 2'));
+      await tester.tap(find.text('Your AI needs you · 2'));
       await tester.pumpAndSettle();
       expect(find.text('Which database?'), findsOneWidget);
       expect(find.text('Allow Bash?'), findsOneWidget);

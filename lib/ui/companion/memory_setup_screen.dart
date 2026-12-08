@@ -74,7 +74,7 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
     final info = await widget.keys.generate(KeyKind.ed25519, comment: 'multiplex-memory');
     final key = StoredKey(
       id: VaultStore.newId(),
-      name: 'Claude memory sync',
+      name: 'AI memory sync',
       privatePem: info.privatePem,
       publicOpenssh: info.publicOpenssh,
       fingerprint: info.fingerprint,
@@ -157,17 +157,17 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
     final text = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Claude memory'),
+        title: const Text('AI memory'),
         actions: [if (widget.firstRun) TextButton(onPressed: () => _finish(skip: true), child: const Text('Not now'))],
       ),
       body: ContentWidth(
         child: ListView(
           padding: const EdgeInsets.all(SettingsLayout.gutter),
           children: [
-            Text('Your Claude, on every computer', style: text.headlineSmall),
+            Text('Your AI, on every computer', style: text.headlineSmall),
             const SizedBox(height: 8),
             const HelpText(
-              'Multiplex keeps Claude\'s memory, skills and sessions in one private place. Every computer you add '
+              'Multiplex keeps your AI tools\' memory, skills and sessions in one private place. Every computer you add '
               'picks it up, so you can start work on one machine and carry on from another, or from this phone.',
             ),
             const SizedBox(height: 20),
@@ -196,14 +196,14 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Keep memory in step'),
-              subtitle: const Text('Pull when Claude starts, share when it stops'),
+              subtitle: const Text('Pull when the AI starts, share after each reply'),
               value: _draft.memorySync,
               onChanged: (on) => setState(() => _draft = _draft.copyWith(memorySync: on)),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Carry sessions too'),
-              subtitle: const Text('Continue a Claude session on another computer'),
+              subtitle: const Text('Continue an AI session on another computer'),
               value: _draft.syncSessions,
               onChanged: _draft.memorySync ? (on) => setState(() => _draft = _draft.copyWith(syncSessions: on)) : null,
             ),
@@ -317,7 +317,7 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
       ),
       const SizedBox(height: 12),
       if (_keyShown)
-        const NoticeBox(tone: NoticeTone.success, text: 'The server is ready to keep Claude\'s memory.')
+        const NoticeBox(tone: NoticeTone.success, text: 'The server is ready to keep your AI memory.')
       else
         FilledButton.tonal(onPressed: _busy ? null : _prepareServer, child: const Text('Prepare server')),
     ];

@@ -25,7 +25,7 @@ enum RelayMode {
   locked('When the computer is locked', 'At the desk you answer in the terminal'),
 
   /// Never: Claude always asks in the terminal.
-  off('Off', 'Claude always asks in the terminal');
+  off('Off', 'The AI always asks in the terminal');
 
   const RelayMode(this.label, this.detail);
 

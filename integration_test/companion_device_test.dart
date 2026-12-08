@@ -108,7 +108,7 @@ void main() {
     await tester.pumpWidget(MultiplexApp(store: store, sessions: sessions, companion: companion));
 
     // First open: choose where Claude's memory is kept.
-    await until(tester, find.text('Your Claude, on every computer'));
+    await until(tester, find.text('Your AI, on every computer'));
     await tapWhenShown(tester, 'Your server');
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
@@ -172,7 +172,7 @@ void main() {
     // sudo on the desktop asks the phone; the fingerprint lets the password go.
     await onDesk('(${CompanionAgent.program} askpass "[sudo] password: " > "\$HOME/askpass.out" 2>&1 &)');
     try {
-      await tapWhenShown(tester, 'Claude needs you', seconds: 60);
+      await tapWhenShown(tester, 'Your AI needs you', seconds: 60);
     } on TestFailure {
       final why = await onDesk(
         'cat "\$HOME/askpass.out"; ls -la --time-style=+%s "\$HOME/.local/state/multiplex"; date +%s; '

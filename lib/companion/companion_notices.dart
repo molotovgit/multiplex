@@ -102,10 +102,10 @@ class RequestNotice {
     switch (r.kind) {
       case RequestKind.question:
         // Only one question can be answered with one tap or one reply.
-        if (r.questions.length != 1) return make('Claude on ${r.machine}', '${r.title}\n$where', const [_open]);
+        if (r.questions.length != 1) return make('AI on ${r.machine}', '${r.title}\n$where', const [_open]);
         final q = r.questions.single;
         final choices = q.options.take(mostChoices - 1).toList();
-        return make('Claude on ${r.machine}', '${q.question}\n$where', [
+        return make('AI on ${r.machine}', '${q.question}\n$where', [
           for (var i = 0; i < choices.length; i++) NoticeAction('choice:$i', onButton(choices[i].label), unlock: true),
           const NoticeAction('reply', 'Reply', unlock: true, reply: true),
         ]);

@@ -209,7 +209,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
                 children: [
                   if (!_enrolled)
                     const HelpText(
-                      'Setting up installs a small helper (Python 3) and Claude Code hooks: Claude\'s memory syncs '
+                      'Setting up installs a small helper (Python 3) and hooks for the AI tools there: their memory syncs '
                       'with your hub, and its questions come to this phone.',
                     ),
                   if (_busy != null) ...[const SizedBox(height: 8), BusyNote(_busy!)],
@@ -218,7 +218,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
               ),
             ),
             if (_enrolled && status != null) ...[
-              const SectionHeader('Claude memory'),
+              const SectionHeader('AI memory'),
               ListTile(
                 leading: const Icon(Icons.sync),
                 title: Text(
@@ -242,7 +242,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
               ListTile(
                 leading: const Icon(Icons.play_circle_outline),
                 title: const Text('Continue work'),
-                subtitle: const Text('Pick up a Claude session from any computer, here'),
+                subtitle: const Text('Pick up an AI session from any computer, here'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => widget.continueWork(_agent),
               ),
@@ -274,7 +274,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
                         final sure = await Confirm.ask(
                           context,
                           title: 'Stop the companion?',
-                          message: 'Claude on ${widget.host.title} will no longer sync memory or ask this phone.',
+                          message: 'The AI on ${widget.host.title} will no longer sync memory or ask this phone.',
                           action: 'Stop',
                         );
                         if (sure) await _do('Removing…', widget.remove);

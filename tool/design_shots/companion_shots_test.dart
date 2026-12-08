@@ -24,12 +24,14 @@ import 'package:multiplex/data/vault_store.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/keys.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
+import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
 import 'package:multiplex/ui/companion/companion_screen.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
 import 'package:multiplex/ui/companion/memory_history_screen.dart';
 import 'package:multiplex/ui/companion/memory_setup_screen.dart';
+import 'package:multiplex/ui/companion/pair_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
@@ -427,16 +429,42 @@ void main() {
     );
   });
 
-  testWidgets('settings · Claude memory', (tester) async {
+  testWidgets('settings · AI memory', (tester) async {
     store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
     await shot(
       tester,
-      'c10-settings-claude-memory',
+      'c10-settings-ai-memory',
       const SettingsScreen(),
+      act: () => tester.scrollUntilVisible(find.text('Memory, computers and answers'), 200),
+    );
+  });
+
+  testWidgets('AI tab · first steps', (tester) async {
+    store.updateCompanion(const CompanionSettings());
+    await shot(tester, 'c14-ai-tab-first-steps', const AiHomeScreen());
+  });
+
+  testWidgets('AI tab · in use', (tester) async {
+    store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
+    ask([question]);
+    await shot(tester, 'c15-ai-tab', const AiHomeScreen());
+  });
+
+  testWidgets('AI tab · add a computer', (tester) async {
+    store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
+    await shot(
+      tester,
+      'c16-add-computer',
+      const AiHomeScreen(),
       act: () async {
-        await tester.scrollUntilVisible(find.text('Answer Claude from the phone'), 200);
-        await tester.drag(find.byType(Scrollable).first, const Offset(0, -150));
+        await tester.scrollUntilVisible(find.text('Add a computer'), 200);
+        await tester.tap(find.text('Add a computer'));
+        await tester.pumpAndSettle();
       },
     );
+  });
+
+  testWidgets('pair a computer', (tester) async {
+    await shot(tester, 'c17-pair', const PairScreen());
   });
 }

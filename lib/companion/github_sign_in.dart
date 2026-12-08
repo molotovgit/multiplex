@@ -134,7 +134,7 @@ class GitHubSignIn {
       'POST',
       Uri.https('api.github.com', '/user/repos'),
       token: token,
-      json: {'name': name, 'private': true, 'description': 'Claude memory, kept in step by Multiplex'},
+      json: {'name': name, 'private': true, 'description': 'AI memory, kept in step by Multiplex'},
     );
     if (made.status == 422) {
       // Already there (set up before, from another phone): only a private one will do.

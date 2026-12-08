@@ -91,7 +91,7 @@ void main() {
     test('a question: two of its choices and a Reply, every one behind the phone unlock', () {
       final n = RequestNotice.of(question(), appLock: false);
       expect(n.tag, 'h1/q1');
-      expect(n.title, 'Claude on pc');
+      expect(n.title, 'AI on pc');
       expect(n.body, contains('Which db?'));
       // Android shows three buttons at most, and Reply is one of them.
       expect(keys(n), ['choice:0', 'choice:1', 'reply']);
