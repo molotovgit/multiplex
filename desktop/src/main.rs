@@ -8,7 +8,6 @@
 //!   checks it.
 
 mod agent;
-mod agents;
 mod bar;
 mod camera;
 mod desk;
@@ -16,17 +15,13 @@ mod feed;
 mod gate;
 mod h264;
 mod device;
-mod herd;
-mod sessions;
 mod input;
 mod mic;
-mod pane;
 mod read;
 mod screen;
 mod share;
 mod speaker;
 mod store;
-mod sudo;
 mod system;
 
 use std::io::Write;
@@ -58,7 +53,6 @@ const HELP: &str = "multiplex: the Omarchy side of Multiplex
   multiplex send <file>…      Send files or folders to the phone (add --to <name> with several phones)
   multiplex ring              Make the phone ring, to find it
   multiplex approve <what>    Ask for a yes on the phone (fingerprint there); succeeds only with it
-  multiplex setup --sudo      Have sudo ask the phone first. Also run as yourself (--dry-run only shows the plan; --sudo-off undoes it)
   multiplex agent             An SSH agent whose key lives on the phone (each use confirmed there)
   multiplex key [<name>]      The phones' public keys, for servers and for Git signing
   multiplex sms <number> <text>  Send a text message from the phone (it has to allow this computer to)
@@ -74,11 +68,6 @@ The paired phone uses these over SSH:
   multiplex share …           The inbox, the clipboard, opening a link
   multiplex link [<phone>]    What waits for the phone, and clipboard changes, as lines
   multiplex phone …           The phone's battery, and its notifications for this screen
-  multiplex agents            Coding agents in the terminals Multiplex keeps, with their state
-  multiplex herd …            What the session server keeps, for the phone: state, watch (again on every change), news, do
-  multiplex here              This terminal, kept running by Multiplex and reachable from the phone
-  multiplex sessions …        The terminals Multiplex keeps: serve, list, attach <id>, kill <id>
-  multiplex herd pane <session> <pane>   One pane in this terminal, at this terminal's size (Ctrl+\\ leaves)
   multiplex screen            The phone's screen in a window (the phone sends the picture)
   multiplex camera            The phone's camera as a camera of this computer (the phone sends the picture)
   multiplex mic               The phone's microphone as a microphone of this computer (the phone sends the sound)
@@ -100,41 +89,11 @@ fn main() {
         ["unpair", name] => unpair(name),
         ["setup"] => setup(false),
         ["setup", "--dry-run"] => setup(true),
-        // sudo approved on the phone: asked for by name, never part of plain setup.
-        ["setup", "--sudo"] => sudo::setup(true, None, false),
-        ["setup", "--sudo", "--dry-run"] => sudo::setup(true, None, true),
-        ["setup", "--sudo", phone] => sudo::setup(true, Some(phone), false),
-        ["setup", "--sudo", phone, "--dry-run"] => sudo::setup(true, Some(phone), true),
-        ["setup", "--sudo-off"] => sudo::setup(false, None, false),
-        ["setup", "--sudo-off", "--dry-run"] => sudo::setup(false, None, true),
-        // What sudo's PAM file runs. It says nothing and only ever answers yes or no.
-        ["approve", "--pam", rest @ ..] => std::process::exit(if sudo::pam(rest) { 0 } else { 1 }),
         ["doctor"] => doctor(),
         ["doctor", "--json"] => doctor_json(),
         ["desk", rest @ ..] => desk::run(rest),
         ["access", rest @ ..] => gate::access(rest),
         ["gate", phone] => gate::gate(phone),
-        ["agents"] => agents::run(),
-        ["herd", rest @ ..] => herd::run(rest),
-        ["sessions", rest @ ..] => sessions::run(rest),
-        ["here"] => sessions::here(false),
-        ["agent", "hook", agent, event] => {
-            sessions::hook(agent, event);
-            Ok(())
-        }
-        ["setup", "--service"] => sessions::setup_service(true, false),
-        ["setup", "--service", "--dry-run"] => sessions::setup_service(true, true),
-        ["setup", "--service-off"] => sessions::setup_service(false, false),
-        ["setup", "--service-off", "--dry-run"] => sessions::setup_service(false, true),
-        ["setup", "--agents"] => sessions::setup_agents(true, false),
-        ["setup", "--agents", "--dry-run"] => sessions::setup_agents(true, true),
-        ["setup", "--agents-off"] => sessions::setup_agents(false, false),
-        ["setup", "--agents-off", "--dry-run"] => sessions::setup_agents(false, true),
-        ["here", "--window"] => sessions::here(true),
-        ["setup", "--terminals"] => sessions::setup_terminals(true, false),
-        ["setup", "--terminals", "--dry-run"] => sessions::setup_terminals(true, true),
-        ["setup", "--terminals-off"] => sessions::setup_terminals(false, false),
-        ["setup", "--terminals-off", "--dry-run"] => sessions::setup_terminals(false, true),
         ["screen", rest @ ..] => screen::run(rest),
         ["camera", rest @ ..] => camera::run(rest),
         ["mic", rest @ ..] => mic::run(rest),
@@ -413,7 +372,7 @@ fn doctor_json() -> anyhow::Result<()> {
 }
 
 fn setup(dry_run: bool) -> anyhow::Result<()> {
-    sudo::as_yourself()?;
+    system::as_yourself()?;
     let steps = system::setup_steps();
     println!("multiplex setup prepares this computer for the phone app:\n");
     for (what, command) in &steps {
@@ -422,9 +381,8 @@ fn setup(dry_run: bool) -> anyhow::Result<()> {
             println!("      {}", command.join(" "));
         }
     }
-    println!("  • Sessions: the session server as a service, Claude Code's hooks, and every new terminal window kept (no administrator rights; each has an -off twin)");
     if dry_run {
-        println!("\n{}", sudo::only_a_plan("multiplex setup"));
+        println!("\n{}", system::only_a_plan("multiplex setup"));
         return Ok(());
     }
     println!("\nThese need administrator rights; sudo asks for your password.\n");
@@ -435,15 +393,6 @@ fn setup(dry_run: bool) -> anyhow::Result<()> {
             bail!("\"{what}\" failed; nothing after it was run");
         }
     }
-    // What needs no administrator: terminals that keep running and can be
-    // picked up from the phone. Each can be turned off again on its own.
-    println!("\n→ Sessions: the session server as a service, Claude Code's hooks, and every new terminal window kept");
-    for (what, done) in [("the service", sessions::setup_service(true, false)), ("the agents' hooks", sessions::setup_agents(true, false)), ("the terminals", sessions::setup_terminals(true, false))] {
-        if let Err(err) = done {
-            println!("  {what} could not be set up: {err:#}");
-        }
-    }
-    println!("  (undo any of them: multiplex setup --service-off | --agents-off | --terminals-off)");
     println!("\nDone. `multiplex doctor` checks the result; `multiplex pair` pairs a phone.");
     if system::on_path("omarchy-shell") {
         println!("`multiplex bar on` puts Multiplex in the Omarchy bar.");

@@ -4,17 +4,17 @@ Multiplex joins an Android phone and an Omarchy computer. Everything goes over o
 
 ## The walk-through
 
-1. **Set up the computer once** ([1](#1-on-the-computer-omarchy)): install the package, run `multiplex setup`. That prepares SSH, the remote desktop, and sessions: from then on every terminal window you open keeps running whether or not its window is open.
+1. **Set up the computer once** ([1](#1-on-the-computer-omarchy)): install the package, run `multiplex setup`. That prepares SSH and the remote desktop.
 2. **Pair the phone** ([2](#2-pair-the-phone)): `multiplex pair` shows a code, the app scans it.
-3. **Home** on the phone is where you start. From top to bottom: the search (it finds a computer, an agent, or anything a computer offers: type "camera" or "files"); **Agents** that wait for you or finished, on any connected computer; **Continue**, the agent or terminal you were last in; then the computers.
-4. **Pick up your work** ([Coding agents](#coding-agents)): an agent that needs an answer notifies the phone with its choices as buttons; its sheet shows what it wrote and takes a prompt at any time; its terminal opens at the phone's size. Close a terminal window on the computer with something running and it is still there on the phone. After a restart of the computer, agent conversations come back.
+3. **Home** on the phone is where you start. From top to bottom: the search (it finds a computer, or anything a computer offers: type "camera" or "files"); then the computers.
+4. **AI coding tools** ([AI coding tools](#ai-coding-tools)): set up from the app's AI tab, they ask their questions on the phone.
 5. **A computer's page** groups everything else:
-   - **Work**: Agents, Terminal, Files ([Sharing](#sharing-files-the-clipboard-links)).
+   - **Work**: Terminal, Files ([Sharing](#sharing-files-the-clipboard-links)).
    - **Control**: Desktop (the picture, below), [Panel](#the-panel-the-desktop-without-its-picture), [Touchpad](#the-touchpad-pointer-and-keys-no-picture), Extend screen.
    - **Lend the phone**: its [screen](#the-phones-screen-in-a-window), [camera](#the-phone-as-a-webcam), [microphone](#the-phone-as-a-microphone), [speaker](#the-phone-as-a-speaker), and [text from paper](#text-on-paper-to-the-computers-clipboard).
    - **Connection**: Tunnels, Status, [Wake](#waking-the-computer).
-6. **From the computer** the phone is at hand too: the [Multiplex window](#the-multiplex-window) and the bar widget show it, `multiplex send` hands it a file, and it can say [yes with a fingerprint](#a-yes-from-the-phone) to `sudo`.
-7. **A long press on the app's icon** goes straight to Agents, the Desktop or a Terminal on your computer.
+6. **From the computer** the phone is at hand too: the [Multiplex window](#the-multiplex-window) and the bar widget show it, `multiplex send` hands it a file, and it can say [yes with a fingerprint](#a-yes-from-the-phone) to a command that asks for one.
+7. **A long press on the app's icon** goes straight to the AIs running on your computer, its Desktop or a Terminal.
 
 What a phone may do on a computer is yours to limit, switch by switch: [What a phone may do](#what-a-phone-may-do).
 
@@ -65,10 +65,6 @@ Building Tailscale into the app needs Go and the Android NDK. Run `native/tailsc
 ![The Multiplex window: the paired phones, and what the picked one may do](pictures/window.png)
 
 - The paired phones, whether each is connected, and its battery.
-- **Terminals** (T): the terminals kept running, with what the agent in each is doing and which wants you; **Open** puts one in a terminal window. The same list as the phone's.
-
-  ![The window's list of kept terminals](pictures/window-terminals.png)
-
 - **Pair a phone** (`P`) shows the pairing code for the phone's camera and waits for it. Closing the window, or **Cancel**, takes the code back at once.
 - For the phone that is picked (`↑` `↓`): **Send files…** (`S` or Space; files dropped on the window go the same way), **Ring it** (`R`), **Unpair** (`Del`, asked about first), and the six switches of what it may do on this computer (`1` to `6`).
 - **This computer** (`D`) lists what `multiplex doctor` checks.
@@ -80,7 +76,7 @@ The window follows Omarchy's theme while it is open: its accent, and Hyprland's 
 
 ### In the bar
 
-On Omarchy, `multiplex bar on` puts Multiplex in the bar; `multiplex bar off` takes it out again and leaves the bar's settings as they were. When coding agents in kept terminals wait for an answer, the bar says how many ("2 waiting"), before the phone's battery.
+On Omarchy, `multiplex bar on` puts Multiplex in the bar; `multiplex bar off` takes it out again and leaves the bar's settings as they were.
 
 ![Multiplex in the bar: the paired phones](pictures/bar-widget.png)
 
@@ -205,76 +201,9 @@ On a computer's page, **Scan text** opens the phone's page scanner (Google's: it
 - The picture is not kept on the computer.
 - The page scanner comes with Google Play services and needs no camera permission for Multiplex. On a phone without it, the shared-picture way still works.
 
-## Coding agents
+## AI coding tools
 
-Multiplex keeps the computer's terminals running itself: a small session server (`multiplex sessions serve`, a service of your own that starts with the desktop) owns them, and a terminal window is only a viewer of one. So what runs in a terminal runs on when its window closes, and the phone can sit in front of the same terminal. Three switches set this up, each with an `-off` twin and `--dry-run`:
-
-- `multiplex setup --terminals`: every new terminal window is a kept session (a few marked lines at the end of `~/.bashrc` or `~/.zshrc`; the file as it was is kept beside it). A window closed with something running leaves it running; closed idle, its session ends. Not over SSH, in tmux, or where `MULTIPLEX_PLAIN=1` is set; and if the server cannot take a terminal, it is a plain one.
-- `multiplex setup --agents`: Claude Code tells Multiplex when it works, asks and stops, and which conversation it is in (six hooks in `~/.claude/settings.json`, beside your own). Other agents are known by their program and read off their screen.
-- `multiplex setup --service`: the session server as a systemd user service.
-
-`multiplex here` does for one terminal what the first switch does for all. `multiplex setup` on its own turns all three on along with everything else it prepares, `multiplex doctor` says how they stand, and `multiplex sessions` lists what is kept in plain lines (`multiplex sessions attach <id>` sits in front of one from any terminal).
-
-After a restart of the computer, each terminal in which Claude Code or Codex was in a conversation comes back: a terminal in its folder, and the agent asked to carry on (`claude --resume …`, `codex resume …`). Claude Code says which conversation it is in through its hooks; Codex's is found among its own saved sessions, by the folder it was started in. A terminal with nothing running that nobody has looked at for a day is ended.
-
-On the phone, the computer's page has an **Agents** tile. It is an inbox: every agent in every kept terminal, those that need you first, then those that finished, the busy, the idle, each with what it is doing and where. The list is always the present: the session server tells of every change and the computer tells the phone, so nothing is asked again and again (a change is on its way about 30 ms after herdr reports it).
-
-Beside the inbox, **Everything** shows all that is kept: a workspace per folder, and in it every terminal, plain ones included. A pane with an agent opens the agent; a plain terminal opens as a terminal. The **+** on a workspace makes something new in it, in a tab of its own: a terminal, or an agent (it is started there and the phone lands in front of it). The agents that are installed come first; one that is not, on a computer that installs its tools the first time they are run (Omarchy does, through mise), says that its first start is a download. A long press on a pane closes it, asked about first. **Open a folder**, at the end of each running session, opens a folder of the computer as a new workspace: the picker starts with the folders you go to (from zoxide, where it is installed), those herdr already has open and projects in your home folder, any folder can be looked into, and the home folder and the root come last, so every folder can be reached. Then it asks what to have there: the terminal it came with, or an agent.
-
-A tap on an agent opens it without a terminal:
-
-- what it last wrote, read again whenever its state changes (and every two seconds while it works);
-- the keys its questions take: Esc, 1, 2, 3, the arrows, Tab, Enter;
-- a line to answer it or ask for more, sent as one piece with Enter;
-- **Open its terminal**: that agent's pane alone in Multiplex's terminal, drawn for the phone's own columns and rows without changing the terminal: its lines are wrapped at the phone's width, and its window on the computer stays exactly as it is. What you type on the phone goes into it as usual. A swipe scrolls back: through the terminal's earlier output, as far as Multiplex has kept it, or, where the program scrolls by itself (Claude Code keeps its conversation to itself and takes the mouse wheel), the swipe is passed on to it as the wheel. Typing returns to the present.
-
-Home itself says who wants you: under **Agents**, the agents that wait for an answer and then those that finished, from every computer the phone is connected to, each one tap from the agent itself. It is kept current while the app is in front; with the app out of sight the notification does that job.
-
-The app remembers the agent or terminal you opened last. Home offers it first, under **Continue**: one tap connects and puts you back in front of it (or says that it is no longer running, and shows what is).
-
-**Answering where you are.** While the phone is connected it is told when an agent starts waiting for an answer or finishes, also with the app out of sight: a notification, "Claude needs you" or "Claude is done". The session server tells the moment it happens, and the computer tells the phone. When the agent waits on a choice (a command to allow, a list to pick from), the notification says what it asks and has a button for each of its choices, in the agent's own words; press one and that is the answer. When it finished or asks in its own words, **Reply** takes an answer typed into the notification. A tap on the notification opens the agent in the app, where its sheet shows the same choices as buttons.
-
-An answer may let a command run on your computer, so it is handled with care:
-
-- An answer goes only to the question it was shown for. The computer reads the agent's screen again when the answer arrives; if the agent asks something else by then, went back to work, or is gone, nothing is sent and the phone says so ("That is no longer what it asks"). A notification left over from an earlier question cannot say yes to a later one.
-- A choice is taken by moving the agent's own pointer to it and pressing Enter, which works in every agent's list; lists with and without numbers are read.
-- The buttons work only with the phone unlocked (Android asks first; this needs Android 12 or later, older phones get the notification without buttons). What an agent asks is on the lock screen only if you let notifications show their content there.
-- With Multiplex's own app lock on, notifications have no buttons: an answer waits until you open the app.
-- When the agent is answered at the computer, goes on, or its pane closes, its notification is taken back.
-- What an agent asks is read off its terminal, so it is told only to a phone with the Terminal switch on; a phone without the Desktop and Terminal switches is not told about agents at all.
-
-On the computer this is `multiplex herd`:
-
-```sh
-multiplex herd state      # sessions, workspaces, tabs, panes and their agents, as one line of JSON
-multiplex herd watch      # the same, and again whenever something changes
-multiplex herd news       # a line when an agent starts to wait (with its question and choices) or finishes, and when one no longer does
-multiplex herd do prompt <session> <pane> <text as base64>   # text and Enter for a pane's agent
-multiplex herd do keys <session> <pane> esc 2 enter          # keys, by name
-multiplex herd do read <session> <pane> 80                   # a pane's recent output, and what its agent asks by choice
-multiplex herd do answer <session> <pane> <mark> choice 2    # take a choice, only while that question (its mark, from news or read) is asked
-multiplex herd do answer <session> <pane> - text <base64>    # words for an agent that finished or asks in words ("-": no choice was shown)
-multiplex herd do new-tab <session> <workspace> [<name as base64>]   # a new tab with a terminal; prints its ids
-multiplex herd do new-workspace <session> <folder as base64> [<name as base64>]
-multiplex herd do start <session> <pane> claude              # start an agent of a kind in a pane at its prompt
-multiplex herd do close-pane <session> <pane>                # and close-tab <session> <tab>
-multiplex herd kinds                                         # the agents that can be started here
-multiplex herd places                                        # folders worth offering for a new workspace
-multiplex herd folders <folder as base64>                    # the folders inside one
-multiplex herd pane <session> <pane>                         # that pane in this terminal, at this terminal's size
-```
-
-`multiplex herd pane` works in any terminal, not only the phone's: Ctrl+\\ leaves (the terminal keeps running), `--watch` only looks.
-
-Seeing the herd needs the Desktop or the Terminal switch (see [What a phone may do](#what-a-phone-may-do)); typing into panes and reading them needs Terminal. Ids are checked to be exactly of their shape and text travels as base64, so nothing a phone sends is ever read by a shell.
-
-The pencil beside a workspace's name in **Everything** renames it.
-
-**Agents outside.** An agent started in a terminal Multiplex does not keep (one opened before the switch was turned on, or inside another program) cannot be entered from anywhere else. **Everything** lists these under **Running outside Multiplex**; a tap offers to continue its latest conversation in that folder in a new terminal that can be reached (`claude --continue`, `codex resume --last`). Close the other one first: two at once on one conversation get in each other's way. On the computer: `multiplex herd outside`.
-
-A swipe across an agent in the inbox goes straight to its terminal, past its sheet.
-
-**Pictures for an agent.** The picture button beside the sheet's text field picks pictures on the phone, puts them on the computer (in the folder for what phones send, each under a name of its own) and writes where they are into your answer; add your words and send. Agents read a picture from its path.
+AI coding tools on the computer (Claude Code, Codex, …) are handled by the companion's agent, set up from the app's **AI** tab: it keeps their memory in sync between computers, brings their questions and permission requests to the phone, and lets you reach the AIs that are running. Nothing for it is set up by `multiplex setup`.
 
 ## A yes from the phone
 
@@ -285,31 +214,6 @@ multiplex approve deploy to production && ./deploy.sh
 `multiplex approve <what>` asks the connected phone's owner to approve something. The phone shows what is asked and wants a fingerprint, face or PIN; with the app in the background a notification asks you to open it. The command succeeds only on a yes, within a minute.
 
 The yes cannot be faked on the computer. Each request carries a fresh random challenge, and the phone answers by signing the request (its id, the challenge, the words shown) with its own key, which never leaves the phone. The computer checks the signature against the key the phone paired with. A no, a wrong or old signature, another reason, or silence all fail.
-
-### sudo with the phone's fingerprint
-
-```sh
-multiplex setup --sudo --dry-run     # shows what it would do, and does nothing
-multiplex setup --sudo               # asks for your password once, then for a yes on the phone
-multiplex setup --sudo-off           # back to the password only
-```
-
-Run these as yourself, without `sudo` in front: the command asks for your password itself where it needs it, and refuses to run as root (it would set things up for root, not for you).
-
-After `multiplex setup --sudo`, `sudo` asks the linked phone first: "Use sudo on <computer>", a fingerprint, and it goes through. With no phone linked it asks for the password at once, as before; with a no, or no answer in 30 seconds, it asks for the password then. The phone can never refuse you sudo, only save you the typing.
-
-This has not been tried with root yet: everything up to the last step is tested (the asking, the checking, the refusals), installing it into `sudo` is yours to do. The setup makes that safe to try. It changes `/etc/pam.d/sudo` (keeping a copy), then asks you to try `sudo` in another terminal, and puts the file back unless you answer that it worked.
-
-What it rests on:
-
-- The key your phone's yes is checked against is a copy in `/etc/multiplex/sudo-keys`, which only root can change. The copy in your own `authorized_keys` is not used for this: anything running as you could put another key there.
-- The request is made up by the helper itself (a fresh challenge and the words shown), and the signature is checked over exactly that. Whatever changes the request or the answer on their way only makes the check fail.
-- The command `sudo` runs for this has to be one that only root can change. When Multiplex is installed in your home folder, the setup puts a root-owned copy in `/usr/local/lib/multiplex/`; run the setup again after updating.
-- A yes on the phone is a yes to *a* sudo on that computer, not to a particular command: `sudo` does not tell the helper what will be run. A request you did not start is one to refuse.
-
-`multiplex doctor` says whether it is on, for which phone, and whether the root-owned copy is older than the command you now have.
-
-Tried for real (Omarchy, a Galaxy phone on mobile data through Tailscale): `sudo true` went through 4 seconds after it was typed, on a fingerprint on the phone and without the password.
 
 ## An SSH key that lives on the phone
 
@@ -352,7 +256,7 @@ multiplex access "Sam's phone" everything      # back to no limits
 
 How it works: when anything is off, the phone's line in `~/.ssh/authorized_keys` gets `restrict` and a forced command, `multiplex gate`. The SSH server then runs the gate instead of what the phone asked for; the gate lets through only requests it recognises exactly (what the app sends for each feature), and everything else counts as `terminal`. So a limited phone cannot switch its own limits off. The app shows the computer's refusal as it is.
 
-With `terminal` off, things the app does through a shell stop too: the server status page, snippets, and the keyboard opening by itself in the remote desktop (open it with its button).
+With `terminal` off, things the app does through a shell stop too: the server status page, snippets, the AI tab, and the keyboard opening by itself in the remote desktop (open it with its button).
 
 ## Waking the computer
 

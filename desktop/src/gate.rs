@@ -47,17 +47,9 @@ impl Default for Access {
 }
 
 /// What a link leaves out for a phone whose access is limited, as the
-/// names it is told by. Files and the clipboard go by their own
-/// switches. Which coding agents wait is part of seeing the desktop or
-/// the terminals; what one asks is read off a terminal, so it goes only
-/// to a phone that may use them.
+/// names it is told by. Files and the clipboard go by their own switches.
 pub fn link_limits(access: &Access) -> Vec<&'static str> {
-    [
-        (access.files, "MULTIPLEX_LINK_FILES"),
-        (access.clipboard, "MULTIPLEX_LINK_CLIPBOARD"),
-        (access.desktop || access.terminal, "MULTIPLEX_LINK_AGENTS"),
-        (access.terminal, "MULTIPLEX_LINK_QUESTIONS"),
-    ]
+    [(access.files, "MULTIPLEX_LINK_FILES"), (access.clipboard, "MULTIPLEX_LINK_CLIPBOARD")]
     .into_iter()
     .filter_map(|(allowed, name)| (!allowed).then_some(name))
     .collect()
@@ -237,16 +229,6 @@ pub fn permits(access: &Access, wanted: &Wanted) -> Result<(), &'static str> {
         Wanted::Desktop(_) => need(access.desktop, "desktop").and(need(access.input, "input")),
         Wanted::Multiplex(words) => match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
             ["desk", "state" | "watch" | "binds"] => need(access.desktop || access.input, "desktop"),
-            // Reading which agents run says what the user works on: like seeing the screen.
-            ["agents"] => need(access.desktop || access.terminal, "desktop"),
-            // Seeing what runs in the terminals, as `agents`; typing into
-            // them and reading them is the terminal's own power.
-            ["herd", "state" | "watch" | "kinds" | "outside"] => need(access.desktop || access.terminal, "desktop"),
-            // The names of the user's folders, for opening one: the
-            // terminal's own power, like opening it.
-            ["herd", "do" | "pane", ..] | ["herd", "places" | "news"] | ["herd", "folders", _] => need(access.terminal, "terminal"),
-            // The terminals Multiplex keeps: seeing and using them is the terminal's power.
-            ["sessions", "list" | "attach" | "kill", ..] => need(access.terminal, "terminal"),
             ["desk", "do", ..] | ["input"] => need(access.input, "input"),
             // The phone showing its own screen here opens a window: part of the desktop.
             ["screen" | "camera" | "mic" | "speaker", ..] => need(access.desktop, "desktop"),
@@ -454,22 +436,6 @@ mod tests {
         assert_eq!(permits(&no_input, &multiplex(&["input"])), Err("input"));
         assert_eq!(permits(&no_input, &Wanted::Desktop(vec![])), Err("input"), "gliff would control too");
         assert!(permits(&no_input, &multiplex(&["desk", "watch"])).is_ok(), "looking is still allowed");
-        // The herd: seen with the desktop or the terminal, as the agents
-        // are; typed into and read only with the terminal.
-        assert!(permits(&no_terminal, &multiplex(&["herd", "watch"])).is_ok());
-        assert!(permits(&no_terminal, &multiplex(&["herd", "state"])).is_ok());
-        assert!(permits(&no_terminal, &multiplex(&["herd", "kinds"])).is_ok());
-        assert_eq!(permits(&no_terminal, &multiplex(&["herd", "places"])), Err("terminal"));
-        assert_eq!(permits(&no_terminal, &multiplex(&["herd", "folders", "L2hvbWU"])), Err("terminal"));
-        for making in [&["herd", "do", "new-tab", "default", "w1"][..], &["herd", "do", "start", "default", "w1:p1", "claude"], &["herd", "do", "close-pane", "default", "w1:p1"]] {
-            assert_eq!(permits(&no_terminal, &multiplex(making)), Err("terminal"), "{making:?}");
-        }
-        for typing in [&["herd", "do", "prompt", "default", "w1:p1", "aGk"][..], &["herd", "do", "keys", "default", "w1:p1", "enter"], &["herd", "do", "read", "default", "w1:p1", "40"], &["herd", "pane", "default", "w1:p1"]] {
-            assert_eq!(permits(&no_terminal, &multiplex(typing)), Err("terminal"), "{typing:?}");
-            assert!(permits(&all, &multiplex(typing)).is_ok());
-        }
-        assert_eq!(permits(&Access { desktop: false, terminal: false, ..all }, &multiplex(&["herd", "watch"])), Err("desktop"));
-        assert!(permits(&Access { desktop: false, ..all }, &multiplex(&["herd", "watch"])).is_ok());
 
         // The phone's own screen in a window here: that opens a window.
         let no_desktop = Access { desktop: false, terminal: false, ..all };
@@ -488,14 +454,25 @@ mod tests {
         assert_eq!(permits(&no_files, &multiplex(&["share", "inbox"])), Err("files"));
         assert!(permits(&no_files, &multiplex(&["share", "clip"])).is_ok());
         assert!(permits(&no_files, &multiplex(&["link", "Phone"])).is_ok(), "the clipboard still travels");
-        // What a link leaves out: each thing by its own switch; an agent's
-        // question is terminal content, which agents wait is less.
+        // What a link leaves out: each thing by its own switch.
         assert!(link_limits(&Access::default()).is_empty());
         assert_eq!(link_limits(&Access { files: false, clipboard: false, ..Access::default() }), ["MULTIPLEX_LINK_FILES", "MULTIPLEX_LINK_CLIPBOARD"]);
-        assert_eq!(link_limits(&Access { terminal: false, ..Access::default() }), ["MULTIPLEX_LINK_QUESTIONS"]);
-        assert_eq!(link_limits(&Access { terminal: false, desktop: false, ..Access::default() }), ["MULTIPLEX_LINK_AGENTS", "MULTIPLEX_LINK_QUESTIONS"]);
-        assert!(permits(&Access { terminal: false, ..Access::default() }, &multiplex(&["herd", "do", "answer", "default", "w1:p1", "-", "choice", "1"])).is_err(), "answering is typing into a terminal");
+        assert!(link_limits(&Access { terminal: false, desktop: false, ..Access::default() }).is_empty());
         assert!(permits(&no_files, &multiplex(&["phone", "status", "Phone"])).is_ok());
+    }
+
+    #[test]
+    fn the_companions_agent_is_a_terminal_command() {
+        // What the app's AI tab runs: the companion's agent, installed and
+        // called through a shell. Not refused as such: it is let through
+        // exactly when the terminal is.
+        let program = r#""$HOME/.local/share/multiplex/multiplex-agent""#;
+        let install = format!(r#"command -v python3 >/dev/null || {{ echo "Python 3 is needed on this computer" >&2; exit 3; }} && mkdir -p "$HOME/.local/share/multiplex" && printf %s H4sI | base64 -d | gzip -dc > "$HOME/.local/share/multiplex"/.multiplex-agent.new && mv -f "$HOME/.local/share/multiplex"/.multiplex-agent.new {program} && {program} version"#);
+        for asked in [format!("{program} status"), format!("printf %s eyJ9 | base64 -d | {program} setup"), install] {
+            assert_eq!(classify(&asked), Wanted::Other, "{asked}");
+            assert!(permits(&Access { files: false, clipboard: false, ..Access::default() }, &classify(&asked)).is_ok(), "{asked}");
+            assert_eq!(permits(&Access { terminal: false, ..Access::default() }, &classify(&asked)), Err("terminal"), "{asked}");
+        }
     }
 
     #[test]

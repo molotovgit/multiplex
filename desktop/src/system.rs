@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use anyhow::Context;
+use anyhow::{bail, Context};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use multiplex_proto::ed25519_key_bytes;
@@ -159,11 +159,6 @@ pub fn doctor() -> Vec<Check> {
         },
         check("120 fps", Some(Path::new(&std::env::var("HOME").unwrap_or_default()).join(".local/bin/gliff-server-fast").is_file()), false, "optional: a gliff build without the 60 fps cap at ~/.local/bin/gliff-server-fast"),
     ];
-    if let Some((on, detail)) = crate::sudo::standing_here() {
-        checks.push(check("sudo by phone", Some(on), false, &detail));
-    }
-    let (ok, detail) = crate::sessions::standing();
-    checks.push(check("Sessions", Some(ok), false, &detail));
     // Only where there is an Omarchy bar to be in.
     if let Some((ok, detail)) = bar_widget() {
         checks.push(check("Bar widget", ok, false, &detail));
@@ -179,6 +174,29 @@ fn bar_widget() -> Option<(Option<bool>, String)> {
     let dir = crate::bar::plugin_dir().ok()?;
     let command = std::env::current_exe().ok()?;
     Some(crate::bar::status(&dir, &command, true))
+}
+
+/// What a dry run ends with: that nothing happened, and the one line that
+/// does it. Said because the plan is a page of shell, and the natural next
+/// step after reading one is to put `sudo` in front, which is the one
+/// thing that does not work (seen with the owner at the keyboard).
+pub fn only_a_plan(command: &str) -> String {
+    format!("That was only the plan: nothing was changed.\nTo do it, run:   {command}\nas yourself, without sudo in front. It asks for your password itself when it gets there.")
+}
+
+/// Refuses to set things up as root: it would be for root, not for the
+/// person at the keyboard, and the setup calls sudo itself where it needs
+/// to.
+pub fn as_yourself() -> anyhow::Result<()> {
+    // SAFETY: a call without arguments that cannot fail.
+    refuse_root(unsafe { libc::geteuid() } == 0)
+}
+
+fn refuse_root(root: bool) -> anyhow::Result<()> {
+    if root {
+        bail!("run this as yourself, without sudo in front: it asks for your password itself when it needs it (as root it would set things up for root, not for you)");
+    }
+    Ok(())
 }
 
 /// The commands of `multiplex setup`, in order, each with what it is for.
@@ -232,4 +250,21 @@ fn wake_on_lan() -> Option<(String, bool)> {
     })?;
     let setting = run("nmcli", &["-g", "802-3-ethernet.wake-on-lan", "connection", "show", &name])?;
     Some((name, setting.split(',').any(|s| s.trim() == "magic")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_says_it_was_one_and_how_to_do_it_without_sudo_in_front() {
+        let said = only_a_plan("multiplex setup");
+        assert!(said.contains("nothing was changed"));
+        assert!(said.contains("multiplex setup\n"));
+        assert!(said.contains("without sudo in front"));
+        // Asked for as root, the setup says the same instead of setting up root.
+        assert!(refuse_root(false).is_ok());
+        let refused = refuse_root(true).unwrap_err().to_string();
+        assert!(refused.contains("without sudo in front") && refused.contains("for root, not for you"), "{refused}");
+    }
 }

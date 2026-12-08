@@ -600,7 +600,7 @@ pub fn sms(args: &[&str]) -> Result<()> {
 
 /// Whether an answer approves this request: a signature over exactly
 /// this request, made with the paired phone's own key.
-pub(crate) fn check_answer(phone_key: &[u8; 32], id: &str, reason: &str, challenge: &str, answer: &str) -> std::result::Result<(), &'static str> {
+fn check_answer(phone_key: &[u8; 32], id: &str, reason: &str, challenge: &str, answer: &str) -> std::result::Result<(), &'static str> {
     let answer = answer.trim();
     if answer == "no" {
         return Err("it was refused on the phone");
@@ -659,8 +659,8 @@ fn sent_line(name: &str, size: &str, phone: &str, connected: bool) -> String {
 
 /// Removes what is left of requests nobody waits for any more. A request
 /// cleans up after itself, but not when its command is killed while it
-/// waits (a `sudo` given up on with Ctrl+C, say): its marker would stay,
-/// and with it the readiness to take an answer.
+/// waits (a `multiplex approve` given up on with Ctrl+C, say): its marker
+/// would stay, and with it the readiness to take an answer.
 fn sweep_requests(dir: &Path, now: std::time::SystemTime, older_than: Duration) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = entry.metadata().and_then(|about| about.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > older_than));
@@ -715,14 +715,6 @@ fn asks_for(phone: &str) -> Vec<LinkEvent> {
         .collect()
 }
 
-/// What wakes a link between its looks at the clock.
-enum Woke {
-    /// The clipboard changed.
-    Clipboard,
-    /// Something about a coding agent, ready to be said.
-    News(Box<LinkEvent>),
-}
-
 /// `multiplex link <phone>`: prints what waits for the phone, now and as
 /// it comes, and the clipboard's text when it changes, one line of JSON
 /// each, until the phone hangs up.
@@ -735,20 +727,12 @@ pub fn link(phone: &str) -> Result<()> {
     let session = Session::find().ok().filter(|_| clipboard);
 
     // The clipboard is watched by wl-paste, which says a word per change.
-    let (changes, changed) = mpsc::channel::<Woke>();
-    // Coding agents in the terminals Multiplex keeps: the phone hears when one starts
-    // waiting for an answer or finishes, told by the session server as it happens.
-    // Only to a phone that may see them; what one asks, only to a phone
-    // that may use the terminals it is read from.
-    if allowed("AGENTS") {
-        let (news, questions) = (changes.clone(), allowed("QUESTIONS"));
-        std::thread::spawn(move || crate::herd::tell_news(questions, |event| news.send(Woke::News(Box::new(event))).is_ok()));
-    }
+    let (changes, changed) = mpsc::channel::<()>();
     let mut watcher = session.as_ref().and_then(|s| s.command("wl-paste").args(["--watch", "echo", "changed"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok());
     if let Some(out) = watcher.as_mut().and_then(|w| w.stdout.take()) {
         std::thread::spawn(move || {
             for line in BufReader::new(out).lines() {
-                if line.is_err() || changes.send(Woke::Clipboard).is_err() {
+                if line.is_err() || changes.send(()).is_err() {
                     break;
                 }
             }
@@ -805,19 +789,10 @@ pub fn link(phone: &str) -> Result<()> {
                 }
             }
             match changed.recv_timeout(Duration::from_secs(1)) {
-                Ok(Woke::News(event)) => {
-                    say(Some(&event))?;
-                    alive = Instant::now();
-                }
-                Ok(Woke::Clipboard) => {
+                Ok(()) => {
                     // Let a burst of changes settle, then look once.
                     std::thread::sleep(Duration::from_millis(60));
-                    while let Ok(more) = changed.try_recv() {
-                        if let Woke::News(event) = more {
-                            say(Some(&event))?;
-                            alive = Instant::now();
-                        }
-                    }
+                    while changed.try_recv().is_ok() {}
                     let now = session.as_ref().and_then(clipboard_text);
                     if clipboard_told.text_is_news(&now) {
                         if let Some(text) = now.clone() {
