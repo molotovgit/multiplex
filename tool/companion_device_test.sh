@@ -27,10 +27,10 @@ trap cleanup EXIT
 
 ssh-keygen -q -t ed25519 -N '' -C phone -f "$root/phone"
 base=$((30000 + $$ % 20000))
-start_machine() { # name port
+start_machine() { # name port [trust]: with "trust" the phone's key may log in already
   local m=$root/$1
   mkdir -p "$m/home/.ssh"
-  cp "$root/phone.pub" "$m/home/.ssh/authorized_keys"
+  if [ "${3:-}" = trust ]; then cp "$root/phone.pub" "$m/home/.ssh/authorized_keys"; else : > "$m/home/.ssh/authorized_keys"; fi
   ssh-keygen -q -t ed25519 -N '' -f "$m/hostkey"
   cat > "$m/sshd_config" <<EOF
 Port $2
@@ -48,9 +48,19 @@ EOF
   /usr/bin/sshd -D -f "$m/sshd_config" -E "$m/log" &
   pids+=($!)
 }
-start_machine hub "$base"
+start_machine hub "$base" trust
 start_machine desktop "$((base + 1))"
 mkdir -p "$root/desktop/home/.claude" && echo "# Memory from the desktop" > "$root/desktop/home/.claude/CLAUDE.md"
+
+# The desktop shows a pairing code, as its owner would with companion/pair.sh;
+# the app pairs with it (the test types the code, an emulator has no camera).
+d=$root/desktop
+HOME=$d/home MULTIPLEX_AUTHORIZED_KEYS=$d/home/.ssh/authorized_keys MULTIPLEX_HOST_KEY=$d/hostkey.pub \
+  MULTIPLEX_PAIR_FINISH=$d/home/.local/share/multiplex/pair-finish MULTIPLEX_PAIR_SECONDS=1200 \
+  MULTIPLEX_PAIR_ADDRESSES=$address MULTIPLEX_SSH_PORT=$((base + 1)) sh companion/pair.sh > "$root/pair.out" 2>&1 &
+pids+=($!)
+for _ in $(seq 50); do grep -q '^MPX1\.' "$root/pair.out" && break; sleep 0.2; done
+code=$(grep -m1 '^MPX1\.' "$root/pair.out") || { cat "$root/pair.out"; exit 1; }
 for port in "$base" "$((base + 1))"; do adb -s "$device" reverse "tcp:$port" "tcp:$port" >/dev/null; done
 trap 'status=$?; for port in "$base" "$((base + 1))"; do adb -s "$device" reverse --remove "tcp:$port" >/dev/null 2>&1 || true; done; cleanup $status' EXIT
 
@@ -82,9 +92,14 @@ if [[ $device == emulator-* ]]; then
   pids+=($!)
 fi
 
+# A leftover test build can make the installer report "Activity class does not
+# exist"; only the test build (.debug) is removed, never the installed app.
+adb -s "$device" uninstall io.github.molotovgit.multiplex.debug >/dev/null 2>&1 || true
+
 flutter test integration_test/companion_device_test.dart -d "$device" \
   --dart-define=MX_ADDRESS="$address" \
   --dart-define=MX_USER="$USER" \
   --dart-define=MX_HUB_PORT="$base" \
   --dart-define=MX_DESKTOP_PORT="$((base + 1))" \
-  --dart-define=MX_KEY="$(base64 -w0 "$root/phone")"
+  --dart-define=MX_KEY="$(base64 -w0 "$root/phone")" \
+  --dart-define=MX_PAIR_CODE="$code"

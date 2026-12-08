@@ -147,7 +147,7 @@ class _MemorySetupScreenState extends State<MemorySetupScreen> {
     _store.updateCompanion(skip ? _store.companion.copyWith(onboarded: true) : _draft.copyWith(onboarded: true));
     Navigator.of(context).pop();
     if (!skip) {
-      Toast.show(context, 'Memory backup is set. Now open a computer\'s menu and choose Companion.');
+      Toast.show(context, 'Memory backup is set. Now add a computer on the AI tab.');
     }
   }
 

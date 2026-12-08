@@ -24,6 +24,7 @@ const _user = String.fromEnvironment('MX_USER');
 const _hubPort = int.fromEnvironment('MX_HUB_PORT');
 const _desktopPort = int.fromEnvironment('MX_DESKTOP_PORT');
 const _phoneKey = String.fromEnvironment('MX_KEY');
+const _pairCode = String.fromEnvironment('MX_PAIR_CODE');
 const _rootPassword = 'correct horse battery';
 
 /// Every text on screen, for a failure message.
@@ -66,6 +67,7 @@ void main() {
     }
     // Let sheets and pages finish sliding in, so the tap lands on the button.
     await tester.pump(const Duration(milliseconds: 800));
+    if (find.text(label).evaluate().isEmpty) fail('"$label" went away; on screen: ${_screen()}');
     await tester.ensureVisible(find.text(label).last);
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text(label).last.hitTestable(), findsOneWidget, reason: '"$label" is covered; on screen: ${_screen()}');
@@ -90,7 +92,7 @@ void main() {
         createdAt: DateTime.now(),
       ),
     );
-    for (final (id, label, port) in [('hub', 'memory-hub', _hubPort), ('desk', 'omarchy', _desktopPort)]) {
+    for (final (id, label, port) in [('hub', 'memory-hub', _hubPort)]) {
       store.saveHost(
         Host(
           id: id,
@@ -120,20 +122,31 @@ void main() {
     expect(store.companion.hub, MemoryHub.vps);
     expect(store.companion.onboarded, isTrue);
 
-    // The desktop becomes a companion, syncing with the hub.
-    await until(tester, find.text('omarchy'));
-    await tester.tap(
-      find.descendant(
-        of: find.ancestor(of: find.text('omarchy'), matching: find.byType(ListTile)),
-        matching: find.byIcon(Icons.more_vert),
-      ),
-    );
+    // A first run lands on the AI tab. The desktop is added by its pairing
+    // code (typed: an emulator has no camera), then becomes a companion.
+    // Wait for the memory setup to finish closing: until then the tab sits
+    // under it and a tap there would be lost with the page.
+    await until(tester, find.text('Add a computer').hitTestable());
     await tester.pumpAndSettle();
-    await tapWhenShown(tester, 'Companion');
+    await tester.tap(find.text('Add a computer').hitTestable().first);
+    await tester.pumpAndSettle();
+    await tapWhenShown(tester, 'Scan the computer\'s QR code');
+    await until(tester, find.text('Pairing code'));
+    await tester.enterText(find.byType(TextField).last, _pairCode);
+    // Close the keyboard, as the owner would, and bring the button into view:
+    // the list builds only what fits on screen.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(find.text('Use this code'), find.byType(ListView).first, const Offset(0, -200));
+    await tapWhenShown(tester, 'Use this code');
+    await until(tester, find.textContaining('Pair with omarchy'));
+    await tapWhenShown(tester, 'Pair');
     await tapWhenShown(tester, 'Set up', seconds: 90);
     await until(tester, find.text('Companion is on'), seconds: 120);
+    final deskId = store.hosts.singleWhere((h) => h.port == _desktopPort).id;
+    expect(store.companion.isMachine(deskId), isTrue);
 
-    final desk = sessions.sessionFor('desk')!;
+    final desk = sessions.sessionFor(deskId)!;
     Future<String> onDesk(String command) async =>
         (await desk.ssh.exec(command: command, maxBytes: 1 << 16)).stdout.trim();
     final status = jsonDecode(await onDesk('${CompanionAgent.program} status')) as Map<String, dynamic>;
@@ -153,7 +166,7 @@ void main() {
     await tester.enterText(find.byType(TextField).last, _rootPassword);
     await tester.tap(find.text('Save'));
     await until(tester, find.text('On: sudo asks this phone'), seconds: 90);
-    expect(store.companion.rootPasswords, contains('desk'));
+    expect(store.companion.rootPasswords, contains(deskId));
 
     // The phone keeps polling the desktop, so the desktop sees it watching.
     final watchStart = DateTime.now();
