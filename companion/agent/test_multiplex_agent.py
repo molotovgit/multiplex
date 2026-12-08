@@ -388,6 +388,29 @@ class HubInitTest(Base):
             self.assertFalse(agent.cmd_hub_init("~/mem.git", "not a key\nssh-rsa x")["ok"])
 
 
+class PhoneGraceTest(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"HOME": self.home.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.home.cleanup()
+
+    def test_sudo_waits_for_a_phone_between_polls(self):
+        cfg = {"relay": "always", "root": True}
+        self.assertFalse(agent.phone_checks_in(cfg, grace=0.6))
+        agent.heartbeat_path().parent.mkdir(parents=True, exist_ok=True)
+        threading.Timer(0.3, agent.heartbeat_path().touch).start()
+        self.assertTrue(agent.phone_checks_in(cfg, grace=5))
+
+    def test_no_wait_when_the_relay_is_off(self):
+        start = time.time()
+        self.assertFalse(agent.phone_checks_in({"relay": "off"}, grace=5))
+        self.assertLess(time.time() - start, 1)
+
+
 class HostKeyTest(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.TemporaryDirectory()

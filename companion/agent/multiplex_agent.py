@@ -844,8 +844,22 @@ def sudo_command() -> str:
     return " ".join(args)
 
 
+PHONE_GRACE = 20  # seconds sudo waits for the phone to check in
+
+
+def phone_checks_in(cfg: dict, grace: float = PHONE_GRACE) -> bool:
+    """Whether the relay is on and a phone is watching, giving one that is
+    between polls (just reconnected, or the app was briefly paused) a moment."""
+    deadline = time.time() + grace
+    while not relay_active(cfg):
+        if cfg.get("relay") == "off" or time.time() >= deadline:
+            return False
+        time.sleep(0.5)
+    return True
+
+
 def cmd_askpass(cfg: dict, prompt: str) -> int:
-    if not cfg.get("root") or not relay_active(cfg):
+    if not cfg.get("root") or not phone_checks_in(cfg):
         sys.stderr.write("multiplex: no phone is watching to approve root\n")
         return 1
     req = new_request(cfg, "sudo", prompt=prompt, command=sudo_command(), user=os.environ.get("USER", ""))
