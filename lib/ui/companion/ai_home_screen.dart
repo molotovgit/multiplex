@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/app_scope.dart';
 import '../../companion/companion_agent.dart';
+import '../../companion/companion_notices.dart';
 import '../../companion/companion_scope.dart';
 import '../../companion/companion_service.dart';
 import '../../companion/companion_settings.dart';
@@ -363,6 +365,14 @@ class _PhoneSection extends StatelessWidget {
         fallbackLabel: (m) => m.label,
         onChanged: (mode) => _save(context, companion, settings.copyWith(relay: mode)),
       ),
+      if (defaultTargetPlatform == TargetPlatform.android)
+        ListTile(
+          leading: const Icon(Icons.music_note_outlined),
+          title: const Text('Notification sound'),
+          subtitle: const Text('The sound when your AI needs you. Only Multiplex changes; other apps keep theirs.'),
+          trailing: const Icon(Icons.open_in_new),
+          onTap: () => PhoneNoticePlatform().openSoundSettings(),
+        ),
     ],
   );
 }

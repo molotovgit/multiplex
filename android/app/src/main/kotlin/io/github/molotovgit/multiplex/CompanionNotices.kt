@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
@@ -51,6 +52,7 @@ object CompanionNotices {
                     "withdraw" -> manager(app).cancel(call.argument<String>("tag") ?: "", ID)
                     "clear" -> clear(app)
                     "askPermission" -> AppEngine.activity.get()?.let(::askPermission)
+                    "soundSettings" -> soundSettings(app)
                     else -> return@setMethodCallHandler result.notImplemented()
                 }
                 result.success(null)
@@ -64,6 +66,16 @@ object CompanionNotices {
         channel.description = "When the AI on one of your computers waits for an answer. Shown on top of the screen, so it can be answered there."
         manager.createNotificationChannel(channel)
         return manager
+    }
+
+    /** Android's own page for this channel, where its sound (and only Multiplex's) is picked. */
+    private fun soundSettings(app: Context) {
+        manager(app)
+        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_ID)
+        val activity = AppEngine.activity.get()
+        if (activity != null) activity.startActivity(intent) else app.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun builder(app: Context, title: String): Notification.Builder =

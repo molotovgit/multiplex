@@ -249,6 +249,10 @@ class PhoneNoticePlatform implements NoticePlatform {
   @override
   Future<void> askPermission() => _call('askPermission');
 
+  /// Opens Android's settings for the "Your AI needs you" notifications,
+  /// where their sound is picked for Multiplex alone.
+  Future<void> openSoundSettings() => _call('soundSettings');
+
   @override
   void listen(Future<void> Function(NoticeAnswer answer) onAnswer) {
     _channel.setMethodCallHandler((call) async {
