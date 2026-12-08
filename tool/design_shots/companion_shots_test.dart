@@ -42,6 +42,8 @@ import 'package:multiplex/ui/companion/shared_memory_screen.dart';
 import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/files/files_screen.dart';
 import 'package:multiplex/ui/hosts/host_editor_screen.dart';
+import 'package:multiplex/ui/keyboard/keyboard_settings.dart';
+import 'package:multiplex/ui/keyboard/keyboard_settings_screen.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
 import 'package:multiplex/ui/keys/key_creator_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
@@ -708,6 +710,16 @@ void main() {
     await shot(tester, 'c34-files-dropped', TickerMode(enabled: false, child: FilesScreen(session: dropped)));
     await tester.pumpWidget(const SizedBox());
     sessions.dispose();
+  });
+
+  testWidgets('keyboard · split for two thumbs', (tester) async {
+    const KeyboardSettings(split: KeyboardSplitMode.always).saveTo(store);
+    await shot(
+      tester,
+      'c35-keyboard-split',
+      const KeyboardSettingsScreen(),
+      act: () => tester.scrollUntilVisible(find.text('Split keyboard'), 200, scrollable: find.byType(Scrollable).first),
+    );
   });
 
   testWidgets('running AIs · none yet', (tester) async {
