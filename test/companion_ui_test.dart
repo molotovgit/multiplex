@@ -17,6 +17,7 @@ import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
 import 'package:multiplex/ui/companion/companion_screen.dart';
+import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_settings_section.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
@@ -426,28 +427,29 @@ void main() {
       expect(ran, ["cd '/home/amir/Work/app' && claude --resume 'abc12345'"]);
     });
 
-    testWidgets('settings: sync can be turned off, and sessions with it', (tester) async {
-      await show(
-        tester,
-        Scaffold(
-          body: ListenableBuilder(
-            listenable: store,
-            builder: (_, _) => ListView(children: [CompanionSettingsSection(settings: store.companion)]),
-          ),
-        ),
-      );
+    testWidgets('AI tab: sync can be turned off, and sessions with it', (tester) async {
+      await show(tester, const AiHomeScreen());
       expect(find.text('Not set up'), findsOneWidget);
+      expect(find.text('Back up your AI memory'), findsOneWidget, reason: 'the first steps show until done');
       await tester.tap(find.text('Sync memory'));
       await tester.pumpAndSettle();
       expect(store.companion.memorySync, isFalse);
       final sessionsSwitch = tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Sync sessions'));
       expect(sessionsSwitch.onChanged, isNull);
 
-      await tester.tap(find.text('Answer Claude from the phone'));
+      await tester.scrollUntilVisible(find.text('Answer from the phone'), 200);
+      await tester.tap(find.text('Answer from the phone'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('When the computer is locked'));
       await tester.pumpAndSettle();
       expect(store.companion.relay, RelayMode.locked);
+    });
+
+    testWidgets('Settings only points to the AI tab', (tester) async {
+      await show(tester, Scaffold(body: ListView(children: [CompanionSettingsSection(settings: store.companion)])));
+      expect(find.text('Memory, computers and answers'), findsOneWidget);
+      expect(find.textContaining('Memory backup not set up'), findsOneWidget);
+      expect(find.text('Sync memory'), findsNothing);
     });
   });
 }

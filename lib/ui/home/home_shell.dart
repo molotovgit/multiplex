@@ -16,6 +16,8 @@ import '../../app/theme_spec.dart';
 import '../../app/theme_style.dart';
 import '../appearance/theme_switcher.dart';
 import '../common/theme_backdrop.dart';
+import '../companion/ai_home_screen.dart';
+import '../../companion/companion_scope.dart';
 import '../hosts/hosts_screen.dart';
 import '../keys/keychain_screen.dart';
 import '../sessions/sessions_screen.dart';
@@ -43,6 +45,10 @@ class HomeShell extends StatefulWidget {
   /// Finds the floating bar in tests.
   static const floatingBarKey = ValueKey('floating-nav');
 
+  /// Opens the AI tab, from anywhere inside the shell.
+  static void showAi(BuildContext context) =>
+      context.findAncestorStateOfType<_HomeShellState>()?._select(_HomeShellState._aiIndex);
+
   @override
   State<HomeShell> createState() => _HomeShellState();
 }
@@ -54,24 +60,37 @@ class _HomeShellState extends State<HomeShell> {
   static const _destinations = [
     _Destination('Hosts', AppIcons.hosts),
     _Destination('Sessions', AppIcons.sessions),
+    _Destination('AI', AppIcons.ai),
     _Destination('Snippets', AppIcons.snippets),
     _Destination('Keychain', AppIcons.keychain),
     _Destination('Settings', AppIcons.settings),
   ];
 
-  int _index = 0;
+  late int _index = _firstRun ? _aiIndex : 0;
 
-  static const _pages = <Widget>[HostsScreen(), SessionsScreen(), SnippetsScreen(), KeychainScreen(), SettingsScreen()];
+  /// The companion's first run (see CompanionFirstRun) lands on the AI tab.
+  bool get _firstRun => CompanionScope.read(context) != null && !AppScope.store(context).companion.onboarded;
+
+  static const _pages = <Widget>[
+    HostsScreen(),
+    SessionsScreen(),
+    AiHomeScreen(),
+    SnippetsScreen(),
+    KeychainScreen(),
+    SettingsScreen(),
+  ];
 
   /// Where the Keychain is: it shows keys and codes, so it is kept out of
   /// screenshots while open.
-  static const _keychainIndex = 3;
+  static const _keychainIndex = 4;
+  static const _aiIndex = 2;
   static const _sessionsIndex = 1;
 
   /// Where Settings is in [_destinations].
-  static const _settingsIndex = 4;
+  static const _settingsIndex = 5;
 
-  final _pager = PageController();
+  // A first run lands on the AI tab, behind the memory setup.
+  late final _pager = PageController(initialPage: _index);
 
   /// Keeps the screens, and which one is open, when a theme change moves
   /// them to another place in the tree (another navigation style).
@@ -123,7 +142,9 @@ class _HomeShellState extends State<HomeShell> {
         for (final (i, page) in _pages.indexed)
           // Sessions shows live terminal previews, so it is kept out of
           // screenshots like the terminal and the keychain.
-          _KeepAlive(child: i == _keychainIndex || i == _sessionsIndex ? PrivateScreen(active: _index == i, child: page) : page),
+          _KeepAlive(
+            child: i == _keychainIndex || i == _sessionsIndex ? PrivateScreen(active: _index == i, child: page) : page,
+          ),
       ],
     );
     final slide = look.style.backdrop.onScreens ? ActiveSlide.of(theme, store.settings) : null;
@@ -154,7 +175,11 @@ class _HomeShellState extends State<HomeShell> {
         if (nav == NavStyle.floating) {
           // The pages run on under the bar; Scaffold adds the bar's height
           // to their bottom padding, so lists still scroll clear of it.
-          return Scaffold(extendBody: true, body: _ClearOfBar(child: body), bottomNavigationBar: _FloatingNavBar(model: bar));
+          return Scaffold(
+            extendBody: true,
+            body: _ClearOfBar(child: body),
+            bottomNavigationBar: _FloatingNavBar(model: bar),
+          );
         }
         return Scaffold(
           extendBody: look.surfaces.isGlass,
@@ -182,7 +207,10 @@ class _ClearOfBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final bottom = math.max(media.viewPadding.bottom, media.padding.bottom);
-    return MediaQuery(data: media.copyWith(viewPadding: media.viewPadding.copyWith(bottom: bottom)), child: child);
+    return MediaQuery(
+      data: media.copyWith(viewPadding: media.viewPadding.copyWith(bottom: bottom)),
+      child: child,
+    );
   }
 }
 
@@ -273,27 +301,33 @@ class _ShellNavigationBarState extends State<_ShellNavigationBar> {
     final barHeight = height ?? theme.height ?? 80;
     final count = model.destinations.length;
     final bar = NavigationBar(
-          selectedIndex: model.index,
-          onDestinationSelected: model.onSelect,
-          height: height,
-          // The bar's own colour and mark are drawn underneath, so the mark
-          // can stretch and flow between the tabs.
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          indicatorColor: Colors.transparent,
-          labelBehavior: labels ? NavigationDestinationLabelBehavior.alwaysShow : NavigationDestinationLabelBehavior.alwaysHide,
-          destinations: [
-            for (final d in model.destinations)
-              NavigationDestination(
-                icon: _IconProbe(child: _NavIcon(destination: d, selected: false, badge: model.badgeFor(d))),
-                selectedIcon: _IconProbe(child: _NavIcon(destination: d, selected: true, badge: model.badgeFor(d))),
-                label: d.label,
-                // A long press on the bar moves between the screens (and
-                // opens the theme switcher on Settings), so no tooltips.
-                tooltip: '',
-              ),
-          ],
-        );
+      selectedIndex: model.index,
+      onDestinationSelected: model.onSelect,
+      height: height,
+      // The bar's own colour and mark are drawn underneath, so the mark
+      // can stretch and flow between the tabs.
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      indicatorColor: Colors.transparent,
+      labelBehavior: labels
+          ? NavigationDestinationLabelBehavior.alwaysShow
+          : NavigationDestinationLabelBehavior.alwaysHide,
+      destinations: [
+        for (final d in model.destinations)
+          NavigationDestination(
+            icon: _IconProbe(
+              child: _NavIcon(destination: d, selected: false, badge: model.badgeFor(d)),
+            ),
+            selectedIcon: _IconProbe(
+              child: _NavIcon(destination: d, selected: true, badge: model.badgeFor(d)),
+            ),
+            label: d.label,
+            // A long press on the bar moves between the screens (and
+            // opens the theme switcher on Settings), so no tooltips.
+            tooltip: '',
+          ),
+      ],
+    );
     return Material(
       color: background ?? theme.backgroundColor,
       elevation: theme.elevation ?? 0,
@@ -414,7 +448,9 @@ class _FloatingNavBar extends StatelessWidget {
     // A floating bar always needs an edge: a shadow, or a border when the
     // style has no shadow.
     final flat = surfaces.style == SurfaceStyle.flat;
-    final side = surfaces.style == SurfaceStyle.raised ? BorderSide.none : (flat ? BorderSide(color: colors.outline) : surfaces.side);
+    final side = surfaces.style == SurfaceStyle.raised
+        ? BorderSide.none
+        : (flat ? BorderSide(color: colors.outline) : surfaces.side);
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -441,7 +477,12 @@ class _FloatingNavBar extends StatelessWidget {
                   color: surfaces.bar,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: _endInset),
-                    child: _ShellNavigationBar(model: model, labels: true, height: _height, background: Colors.transparent),
+                    child: _ShellNavigationBar(
+                      model: model,
+                      labels: true,
+                      height: _height,
+                      background: Colors.transparent,
+                    ),
                   ),
                 ),
               ),

@@ -92,7 +92,7 @@ void main() {
       expect(bar.bottom, lessThanOrEqualTo(800 - 12));
       await tester.tap(find.descendant(of: find.byKey(HomeShell.floatingBarKey), matching: find.text('Settings')));
       await tester.pumpAndSettle();
-      expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 4);
+      expect(tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 5);
       await h.finish(tester);
     });
 

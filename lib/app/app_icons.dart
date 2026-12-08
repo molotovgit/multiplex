@@ -18,6 +18,7 @@ class AppIconPair {
 abstract final class AppIcons {
   static const hosts = AppIconPair(Icons.dns_outlined, Icons.dns);
   static const sessions = AppIconPair(Icons.terminal_outlined, Icons.terminal);
+  static const ai = AppIconPair(Icons.auto_awesome_outlined, Icons.auto_awesome);
   static const snippets = AppIconPair(Icons.bolt_outlined, Icons.bolt);
   static const keychain = AppIconPair(Icons.key_outlined, Icons.key);
   static const settings = AppIconPair(Icons.tune_outlined, Icons.tune);

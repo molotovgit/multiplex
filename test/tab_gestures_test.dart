@@ -31,10 +31,11 @@ Future<void> _finish(WidgetTester tester, SessionManager sessions) async {
 
 int _selected(WidgetTester tester) => tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
 
-/// The middle of the bar's slot [i] of five.
+/// The middle of the bar's slot [i].
 Offset _slot(WidgetTester tester, int i) {
   final bar = tester.getRect(find.byType(NavigationBar));
-  return Offset(bar.left + bar.width * (i + 0.5) / 5, bar.center.dy);
+  final count = tester.widget<NavigationBar>(find.byType(NavigationBar)).destinations.length;
+  return Offset(bar.left + bar.width * (i + 0.5) / count, bar.center.dy);
 }
 
 void main() {
@@ -97,7 +98,7 @@ void main() {
     store.updateSettings(store.settings.copyWith(themeId: BuiltInThemes.tokyoNight.id)); // a floating bar
     await tester.pumpAndSettle();
     expect(_selected(tester), 4);
-    expect(tester.widget<PageView>(find.byType(PageView)).controller!.page, 4);
+    expect(tester.widget<PageView>(find.byType(PageView).first).controller!.page, 4);
     await _finish(tester, sessions);
   });
 
