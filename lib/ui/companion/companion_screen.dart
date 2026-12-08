@@ -11,6 +11,7 @@ import '../common/widgets.dart';
 import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
 import 'continue_work_screen.dart';
+import 'memory_history_screen.dart';
 import 'root_password_dialog.dart';
 
 /// The Omarchy companion for one computer: connects, then shows
@@ -244,6 +245,13 @@ class _CompanionPanelState extends State<CompanionPanel> {
                 subtitle: const Text('Pick up a Claude session from any computer, here'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => widget.continueWork(_agent),
+              ),
+              ListTile(
+                leading: const Icon(Icons.history),
+                title: const Text('Memory history'),
+                subtitle: const Text('See and restore earlier versions'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => MemoryHistoryScreen.open(context, _agent, widget.host.title),
               ),
               ListTile(
                 leading: const Icon(Icons.admin_panel_settings_outlined),

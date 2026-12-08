@@ -4,6 +4,7 @@ import 'dart:io' show gzip;
 import '../src/rust/api/ssh_types.dart';
 import 'companion_requests.dart';
 import 'companion_settings.dart';
+import 'memory_history.dart';
 
 /// Runs one command on the computer and returns what it printed.
 typedef RemoteRun = Future<ExecOutput> Function(String command);
@@ -273,6 +274,28 @@ class CompanionAgent {
   Future<String> prepareSession(String id) async {
     final json = await _call('sessions prepare ${quote(id)}');
     return json['command'] as String;
+  }
+
+  /// The memory's saved versions, newest first; with [path], only those
+  /// that changed that file.
+  Future<List<MemoryVersion>> history({int limit = 50, String? path}) async {
+    final only = path == null ? '' : ' --path ${quote(path)}';
+    final json = await _call('history --limit $limit$only');
+    return [
+      for (final v in (json['versions'] as List? ?? const []))
+        if (v is Map) MemoryVersion.fromJson(v.cast<String, dynamic>()),
+    ];
+  }
+
+  /// [path] as it was in version [rev], with what that version changed.
+  Future<MemoryFileVersion> show(String rev, String path) async =>
+      MemoryFileVersion.fromJson(await _call('show ${quote(rev)} ${quote(path)}'));
+
+  /// Brings the memory (or just [path]) back to version [rev], saved as a
+  /// new version on top and synced to every computer.
+  Future<RestoreResult> restore(String rev, {String? path}) async {
+    final only = path == null ? '' : ' --path ${quote(path)}';
+    return RestoreResult.fromJson(await _call('restore ${quote(rev)}$only'));
   }
 
   /// One Omarchy desktop action; see the agent's `desktop` command.

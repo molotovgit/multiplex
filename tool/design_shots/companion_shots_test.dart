@@ -17,6 +17,7 @@ import 'package:multiplex/companion/companion_agent.dart';
 import 'package:multiplex/companion/companion_scope.dart';
 import 'package:multiplex/companion/companion_service.dart';
 import 'package:multiplex/companion/companion_settings.dart';
+import 'package:multiplex/companion/memory_history.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
@@ -27,6 +28,7 @@ import 'package:multiplex/ui/companion/companion_layer.dart';
 import 'package:multiplex/ui/companion/companion_screen.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
+import 'package:multiplex/ui/companion/memory_history_screen.dart';
 import 'package:multiplex/ui/companion/memory_setup_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
@@ -106,8 +108,68 @@ Future<ExecOutput> _omarchy(String c) async {
       ],
     });
   }
+  if (c.contains(' history ')) return _json({'ok': true, 'versions': _versions()});
+  if (c.contains(' show ')) return _json(_memoryFile);
   return _json({'ok': true});
 }
+
+const _projectMemory = 'claude/projects/~-Work-multiplex/memory/MEMORY.md';
+
+/// Memory versions over two days from three computers, newest first.
+List<Map<String, dynamic>> _versions() {
+  final today = DateUtils.dateOnly(DateTime.now());
+  Map<String, dynamic> v(String short, DateTime t, String machine, List<(String, String)> files) => {
+    'rev': '$short${'0' * 33}',
+    'short': short,
+    'time': t.millisecondsSinceEpoch ~/ 1000,
+    'machine': machine,
+    'message': 'Memory from $machine',
+    'files': [
+      for (final (path, change) in files) {'path': path, 'change': change},
+    ],
+  };
+  return [
+    v('9f3c2a1', today.add(const Duration(hours: 14, minutes: 32)), 'laptop', [
+      ('claude/CLAUDE.md', 'M'),
+      (_projectMemory, 'M'),
+      ('sessions/5d1e0c7a.json', 'A'),
+    ]),
+    v('4be81d0', today.add(const Duration(hours: 11, minutes: 5)), 'omarchy', [(_projectMemory, 'M')]),
+    v('c27a9e4', today.add(const Duration(hours: 9, minutes: 48)), 'classa', [
+      ('claude/projects/~-srv-recruiting/memory/MEMORY.md', 'A'),
+    ]),
+    v('7d05b3f', today.subtract(const Duration(hours: 3, minutes: 20)), 'omarchy', [
+      ('claude/CLAUDE.md', 'M'),
+      ('claude/agents/reviewer.md', 'D'),
+      ('claude/projects/~-Work-multiplex/memory/tunnels.md', 'A'),
+    ]),
+    v('1a6f9c8', today.subtract(const Duration(hours: 7, minutes: 41)), 'laptop', [
+      (_projectMemory, 'A'),
+      ('sessions/2b9e41f3.json', 'M'),
+    ]),
+  ];
+}
+
+const _memoryFile = {
+  'ok': true,
+  'rev': '4be81d0',
+  'path': _projectMemory,
+  'exists': true,
+  'truncated': false,
+  'text':
+      '# multiplex\n\n- Flutter app with a Rust core (flutter_rust_bridge).\n'
+      '- Run flutter inside a memory-capped unit; the PC has 7 GB.\n'
+      '- Companion agent: companion/agent/multiplex_agent.py.\n'
+      '- Sync index lives in SQLite, one file per hub.\n',
+  'diff':
+      'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,5 +1,6 @@\n # multiplex\n \n'
+      ' - Flutter app with a Rust core (flutter_rust_bridge).\n'
+      '-- Run flutter directly.\n'
+      '+- Run flutter inside a memory-capped unit; the PC has 7 GB.\n'
+      ' - Companion agent: companion/agent/multiplex_agent.py.\n'
+      '-- Sync index lives in Postgres.\n'
+      '+- Sync index lives in SQLite, one file per hub.\n',
+};
 
 Future<void> _loadFonts() async {
   final sdk = Platform.environment['FLUTTER_ROOT'] ?? '${Platform.environment['HOME']}/development/flutter';
@@ -336,6 +398,32 @@ void main() {
       tester,
       'c09-continue-work',
       ContinueWorkScreen(agent: CompanionAgent(_omarchy), here: 'omarchy', run: (_) async {}),
+    );
+  });
+
+  testWidgets('memory history', (tester) async {
+    await shot(
+      tester,
+      'c11-memory-history',
+      MemoryHistoryScreen(agent: CompanionAgent(_omarchy), machineName: 'omarchy', unlock: _Unlock()),
+    );
+  });
+
+  final older = MemoryVersion.fromJson(_versions()[1]);
+
+  testWidgets('memory history · version', (tester) async {
+    await shot(
+      tester,
+      'c12-memory-version',
+      MemoryVersionScreen(agent: CompanionAgent(_omarchy), version: MemoryVersion.fromJson(_versions()[3])),
+    );
+  });
+
+  testWidgets('memory history · file diff', (tester) async {
+    await shot(
+      tester,
+      'c13-memory-file-diff',
+      MemoryFileScreen(agent: CompanionAgent(_omarchy), version: older, file: older.files.single, unlock: _Unlock()),
     );
   });
 
