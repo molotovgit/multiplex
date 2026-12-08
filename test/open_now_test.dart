@@ -43,21 +43,20 @@ Future<TestSessions> _show(WidgetTester tester, List<LiveSession> open) async {
 }
 
 void main() {
-  testWidgets('nothing open: Home shows no Open now section', (tester) async {
-    await _show(tester, []);
+  testWidgets('nothing open, or only a computer: no Open now section', (tester) async {
+    await _show(tester, [LiveSession(id: 'b', host: const Host(id: 'h2', label: 'Desk', address: 'desk', computer: true), ssh: _Ssh())]);
     expect(find.text('Open now'), findsNothing);
   });
 
-  testWidgets('each open connection gets a row, and All opens the full list', (tester) async {
+  testWidgets('each open server gets a row; computers keep their own card; All opens the list', (tester) async {
     await _show(tester, [
       LiveSession(id: 'a', host: const Host(id: 'h1', label: 'Web', address: 'web'), ssh: _Ssh()),
       LiveSession(id: 'b', host: const Host(id: 'h2', label: 'Desk', address: 'desk', computer: true), ssh: _Ssh()),
     ]);
     expect(find.text('Open now'), findsOneWidget);
     expect(find.text('Web'), findsOneWidget);
-    expect(find.text('Server · connected'), findsOneWidget);
-    expect(find.text('Desk'), findsOneWidget);
-    expect(find.text('Computer · connected'), findsOneWidget);
+    expect(find.text('Connected · tap for a terminal'), findsOneWidget);
+    expect(find.text('Desk'), findsNothing);
     await tester.tap(find.text('All'));
     await tester.pumpAndSettle();
     expect(find.byType(SessionsScreen), findsOneWidget);

@@ -44,6 +44,7 @@ import 'package:multiplex/ui/files/files_screen.dart';
 import 'package:multiplex/ui/hosts/host_editor_screen.dart';
 import 'package:multiplex/ui/keyboard/keyboard_settings.dart';
 import 'package:multiplex/ui/keyboard/keyboard_settings_screen.dart';
+import 'package:multiplex/ui/home/home_shell.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
 import 'package:multiplex/ui/keys/key_creator_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
@@ -695,6 +696,21 @@ void main() {
     await shot(tester, 'c31-sessions', const SessionsScreen());
     await tester.pumpWidget(const SizedBox());
     sessions.dispose();
+  });
+
+  testWidgets('home · three tabs, open now', (tester) async {
+    pairedByProgram();
+    sessions = _Open(store, [
+      LiveSession(id: 's1', host: store.host('h1')!, ssh: _Linked('192.168.1.20')),
+      LiveSession(id: 's2', host: store.host('h2')!, ssh: _Linked('95.111.240.187')),
+    ]);
+    await shot(tester, 'c37-home-open-now', const HomeShell());
+    await tester.pumpWidget(const SizedBox());
+    sessions.dispose();
+  });
+
+  testWidgets('settings · tools', (tester) async {
+    await shot(tester, 'c38-settings-tools', const HomeShell(), act: () => tester.tap(find.text('Settings').last));
   });
 
   testWidgets('sessions · dropped', (tester) async {

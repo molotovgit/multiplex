@@ -4,14 +4,15 @@ import '../../app/app_scope.dart';
 import '../../app/screen_privacy.dart';
 import '../../sessions/session_manager.dart';
 import '../common/widgets.dart';
-import '../computers/computer_screen.dart';
 import '../hosts/host_connector.dart';
 import '../sessions/sessions_screen.dart';
 import '../terminal/terminal_screen.dart';
 
-/// What is open right now, at the top of Home: one row per connection,
-/// back to where the work is. "All" opens the full list (terminals,
-/// tunnels, broadcast, recordings). Nothing shows while nothing is open.
+/// Servers open right now, at the top of Home: one row each, back to the
+/// terminal. Computers are left out: their own card on Home already shows
+/// them connected, with a button for each thing they do. "All" opens the
+/// full list (terminals, tunnels, broadcast). Nothing shows while no
+/// server is open.
 class OpenNowSection extends StatelessWidget {
   const OpenNowSection({super.key});
 
@@ -27,7 +28,7 @@ class OpenNowSection extends StatelessWidget {
     return ListenableBuilder(
       listenable: sessions,
       builder: (context, _) {
-        final open = sessions.sessions;
+        final open = sessions.sessions.where((s) => !s.host.computer).toList();
         if (open.isEmpty) return const SizedBox.shrink();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -49,15 +50,11 @@ class _OpenRow extends StatelessWidget {
 
   final LiveSession session;
 
-  /// Back to the work: a computer's page, or a server's latest terminal
-  /// (a new one when none is open). A dropped connection reconnects.
+  /// Back to the work: the latest terminal, or a new one when none is
+  /// open. A dropped connection reconnects.
   Future<void> _resume(BuildContext context) async {
     if (!session.connected) {
       await HostConnector.reconnect(context, session);
-      return;
-    }
-    if (session.host.computer) {
-      await ComputerScreen.open(context, session.host);
       return;
     }
     final live = session.terminals.where((t) => !t.ended).toList();
@@ -71,12 +68,11 @@ class _OpenRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final terminals = session.terminals.where((t) => !t.ended).length;
-    final what = session.host.computer ? 'Computer' : 'Server';
     final subtitle = !session.connected
         ? 'Disconnected · tap to reconnect'
         : terminals == 0
-        ? '$what · connected'
-        : '$what · $terminals ${terminals == 1 ? 'terminal' : 'terminals'}';
+        ? 'Connected · tap for a terminal'
+        : '$terminals ${terminals == 1 ? 'terminal' : 'terminals'} open';
     return ListTile(
       leading: StatusDot(live: session.connected, size: 10),
       title: Text(session.host.title),
