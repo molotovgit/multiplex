@@ -44,6 +44,18 @@ void main() {
     expect(find.byType(PairScreen), findsOneWidget);
   });
 
+  testWidgets('one Add button adds a computer or a server', (tester) async {
+    store.saveHost(_server);
+    await home(tester);
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+    await tester.tap(find.widgetWithText(FloatingActionButton, 'Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add an SSH server'), findsOneWidget);
+    await tester.tap(find.text('Pair a computer'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PairScreen), findsOneWidget);
+  });
+
   testWidgets('computers come first, as cards; servers stay a list below', (tester) async {
     store
       ..saveHost(_server)

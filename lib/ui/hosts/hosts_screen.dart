@@ -53,11 +53,8 @@ class _HostsScreenState extends State<HostsScreen> {
     final store = AppScope.store(context);
     final sessions = AppScope.sessions(context);
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Home'),
-        actions: [IconButton(tooltip: 'Pair a computer', icon: const Icon(Icons.qr_code_scanner), onPressed: () => PairScreen.openThenComputer(context))],
-      ),
-      floatingActionButton: FloatingActionButton.extended(onPressed: () => _openEditor(), icon: const Icon(Icons.add), label: const Text('New host')),
+      appBar: AppBar(title: const Text('Home')),
+      floatingActionButton: FloatingActionButton.extended(onPressed: _add, icon: const Icon(Icons.add), label: const Text('Add')),
       body: ListenableBuilder(
         listenable: Listenable.merge([store, sessions, ?ComputerLinks.app]),
         builder: (context, _) {
@@ -101,6 +98,37 @@ class _HostsScreenState extends State<HostsScreen> {
   }
 
   void _onQuery(String value) => setState(() => _query = value.trim());
+
+  /// The one way to add anything: a computer by its QR code, or a plain
+  /// SSH server by hand.
+  Future<void> _add() async {
+    final pair = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.qr_code_scanner),
+              title: const Text('Pair a computer'),
+              subtitle: const Text('Scan the code `multiplex pair` shows: desktop, files and AI'),
+              onTap: () => Navigator.pop(context, true),
+            ),
+            ListTile(
+              leading: const Icon(Icons.dns_outlined),
+              title: const Text('Add an SSH server'),
+              subtitle: const Text('Any server: type its address and how to log in'),
+              onTap: () => Navigator.pop(context, false),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || pair == null) return;
+    pair ? await PairScreen.openThenComputer(context) : _openEditor();
+  }
 
   /// Files a computer sent since the app started, the newest few: they
   /// are news until looked at. A tap goes to that computer's sharing
@@ -153,7 +181,8 @@ class _HostsScreenState extends State<HostsScreen> {
           padding: EdgeInsets.all(32),
           child: Center(child: Text('Nothing matches. Try a name, an address, or what you want to do.')),
         ),
-      for (final host in matches) HostTile(host: host),
+      // A computer opens its page, as on Home; a server its terminal.
+      for (final host in matches) host.computer ? ComputerCard(host: host) : HostTile(host: host),
       if (features.isNotEmpty) const SectionHeader('Go to'),
       for (final (:host, :feature) in features.take(12))
         ListTile(
@@ -294,7 +323,7 @@ class _GroupMenu extends StatelessWidget {
       itemBuilder: (_) => const [
         PopupMenuItem(
           value: 0,
-          child: ListTile(leading: Icon(Icons.add), title: Text('Add host here')),
+          child: ListTile(leading: Icon(Icons.add), title: Text('Add a server here')),
         ),
         PopupMenuItem(
           value: 1,

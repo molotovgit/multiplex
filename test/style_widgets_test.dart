@@ -100,7 +100,7 @@ void main() {
       final h = _Harness();
       await h.open(tester, style: const ThemeStyle(nav: NavStyle.floating));
       final bar = tester.getRect(find.byKey(HomeShell.floatingBarKey));
-      final button = tester.getRect(find.widgetWithText(FloatingActionButton, 'New host'));
+      final button = tester.getRect(find.widgetWithText(FloatingActionButton, 'Add'));
       expect(button.bottom, lessThanOrEqualTo(bar.top));
       await h.finish(tester);
     });
@@ -109,7 +109,7 @@ void main() {
       final h = _Harness();
       await h.open(tester, style: const ThemeStyle(surface: SurfaceStyle.glass));
       final bar = tester.getRect(find.byType(NavigationBar));
-      final button = tester.getRect(find.widgetWithText(FloatingActionButton, 'New host'));
+      final button = tester.getRect(find.widgetWithText(FloatingActionButton, 'Add'));
       expect(button.bottom, lessThanOrEqualTo(bar.top));
       await h.finish(tester);
     });
