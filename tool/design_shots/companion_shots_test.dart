@@ -609,10 +609,6 @@ void main() {
     await shot(tester, 'c20-shared-memory', const SharedMemoryScreen());
   });
 
-  testWidgets('home · add', (tester) async {
-    await shot(tester, 'c26-home-add', const HostsScreen(), act: () => tester.tap(find.widgetWithText(FloatingActionButton, 'Add')));
-  });
-
   testWidgets('pair a computer', (tester) async {
     await shot(tester, 'c17-pair', const PairScreen());
   });
@@ -620,6 +616,15 @@ void main() {
   void pairedByProgram() => store.saveHost(
     store.host('h1')!.copyWith(computer: true, tailscaleName: () => 'omarchy', mac: () => 'a8:a1:59:12:34:56', pairedAs: () => 'Galaxy S21 FE'),
   );
+
+  testWidgets('home', (tester) async {
+    pairedByProgram();
+    await shot(tester, 'c27-home', const HostsScreen());
+  });
+
+  testWidgets('home · add', (tester) async {
+    await shot(tester, 'c26-home-add', const HostsScreen(), act: () => tester.tap(find.widgetWithText(FloatingActionButton, 'Add')));
+  });
 
   testWidgets('AI tab · a computer with the full program', (tester) async {
     pairedByProgram();
