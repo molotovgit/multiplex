@@ -32,6 +32,7 @@ import fcntl
 import glob
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -303,6 +304,7 @@ def git(cfg: dict, *args: str, check: bool = True, timeout: int = 60) -> subproc
         env=git_env(cfg),
         capture_output=True,
         text=True,
+        errors="replace",
         timeout=timeout,
     )
     if check and proc.returncode != 0:
@@ -478,18 +480,7 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
             result["pulled"] = len([d for d in diff if d.startswith("claude/")])
 
     # 3. Apply the hub to this machine.
-    hub = hub_files()
-    for rel in hub:
-        if not wanted_locally(rel, cfg):
-            continue
-        if copy_if_changed(work / rel, hub_to_local(rel)):
-            result["applied"] += 1
-    for rel in (manifest & set(local)) - hub:
-        # Was in the hub last time, another machine deleted it: delete here too.
-        with contextlib.suppress(OSError):
-            hub_to_local(rel).unlink()
-            result["deleted"] += 1
-    save_manifest({r for r in hub if wanted_locally(r, cfg)})
+    result["applied"], result["deleted"] = apply_hub(cfg, manifest, local)
 
     # 4. Share.
     if push and remote and has_commits(cfg):
@@ -500,6 +491,24 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
             if proc.returncode != 0:
                 raise SyncError("push rejected: " + (proc.stderr.strip() or "unknown"))
     return result
+
+
+def apply_hub(cfg: dict, manifest: set[str], local: dict[str, Path]) -> tuple[int, int]:
+    """Makes ~/.claude match the hub's working tree: copies what differs and
+    deletes what left the hub since the last sync. Returns (applied, deleted)."""
+    work = repo_dir() / "claude"
+    hub = hub_files()
+    applied = deleted = 0
+    for rel in hub:
+        if wanted_locally(rel, cfg) and copy_if_changed(work / rel, hub_to_local(rel)):
+            applied += 1
+    for rel in (manifest & set(local)) - hub:
+        # Was in the hub last time and is gone now: delete here too.
+        with contextlib.suppress(OSError):
+            hub_to_local(rel).unlink()
+            deleted += 1
+    save_manifest({r for r in hub if wanted_locally(r, cfg)})
+    return applied, deleted
 
 
 def status_path() -> Path:
@@ -540,21 +549,242 @@ def do_sync(cfg: dict, push: bool = True, wait: bool = True) -> dict:
             pending.parent.mkdir(parents=True, exist_ok=True)
             pending.touch()
             return {"ok": True, "skipped": "busy"}
-        total = {"ok": True}
-        for _ in range(3):
-            with contextlib.suppress(FileNotFoundError):
-                pending.unlink()
-            try:
-                result = sync_once(cfg, push=push)
-            except (SyncError, subprocess.TimeoutExpired, OSError) as e:
-                msg = str(e)
-                record_status(last_error=msg, last_error_at=int(time.time()))
-                return {"ok": False, "error": msg}
-            total.update(result)
-            if not pending.exists():
-                break
-        record_status(last_sync=int(time.time()), last_error="", last_result=total)
-        return total
+        return sync_locked(cfg, push)
+
+
+def sync_locked(cfg: dict, push: bool = True) -> dict:
+    """Syncs, and again if a hook asked while it ran. The caller holds the lock."""
+    pending = state_dir() / "sync.pending"
+    total = {"ok": True}
+    for _ in range(3):
+        with contextlib.suppress(FileNotFoundError):
+            pending.unlink()
+        try:
+            result = sync_once(cfg, push=push)
+        except (SyncError, subprocess.TimeoutExpired, OSError) as e:
+            msg = str(e)
+            record_status(last_error=msg, last_error_at=int(time.time()))
+            return {"ok": False, "error": msg}
+        total.update(result)
+        if not pending.exists():
+            break
+    record_status(last_sync=int(time.time()), last_error="", last_result=total)
+    return total
+
+
+# ---------------------------------------------------------------------------
+# Memory history: every sync is a commit, so old versions can be read back
+# and restored (as a new commit; history is never rewritten).
+
+HISTORY_ROOTS = ("claude", "sessions")  # what sync manages in the hub
+HUB_NOISE = {"README.md", ".gitattributes"}
+SHOW_CAP = 200 * 1024
+MACHINE_IN_MESSAGE = re.compile(r"^(?:Memory|Restored .+) from (.+)$")
+
+
+def check_rev(rev: str) -> str:
+    if not isinstance(rev, str) or not re.fullmatch(r"[0-9a-f]{7,40}", rev):
+        raise SyncError("bad version")
+    return rev
+
+
+def check_path(path: str) -> str:
+    """A path inside what sync manages, relative and normalized: no "..", no
+    leading "/" or "-", nothing git could read as an option."""
+    if (
+        not isinstance(path, str)
+        or not path
+        or path.startswith(("/", "-"))
+        or "\\" in path
+        or "\0" in path
+        or posixpath.normpath(path) != path
+        or ".." in path.split("/")
+        or path.split("/")[0] not in HISTORY_ROOTS
+    ):
+        raise SyncError("bad path")
+    return path
+
+
+def main_ref(cfg: dict) -> str:
+    if git(cfg, "rev-parse", "--verify", "-q", "origin/main", check=False).returncode == 0:
+        return "origin/main"
+    return "HEAD"
+
+
+def resolve_rev(cfg: dict, rev: str) -> str:
+    """The full id of a version that is part of the hub's history."""
+    check_rev(rev)
+    proc = git(cfg, "rev-parse", "--verify", "-q", f"{rev}^{{commit}}", check=False)
+    full = proc.stdout.strip()
+    if proc.returncode != 0 or not full:
+        raise SyncError("That version is not in the memory history.")
+    reachable = (
+        git(cfg, "merge-base", "--is-ancestor", full, ref, check=False).returncode == 0
+        for ref in dict.fromkeys((main_ref(cfg), "HEAD"))
+    )
+    if not any(reachable):
+        raise SyncError("That version is not in the memory history.")
+    return full
+
+
+def history_ready(cfg: dict) -> bool:
+    return (repo_dir() / ".git").is_dir() and has_commits(cfg)
+
+
+def fetch_quietly(cfg: dict) -> None:
+    """Best effort: the local clone still has the history when offline."""
+    if cfg.get("sync") and cfg.get("remote") and (repo_dir() / ".git").is_dir():
+        with contextlib.suppress(SyncError, subprocess.TimeoutExpired, OSError):
+            git(cfg, "fetch", "-q", "origin", "main", check=False, timeout=45)
+
+
+def parse_log(raw: str) -> list[dict]:
+    """Parses `git log -z --name-status` with the format below."""
+    versions = []
+    for record in raw.split("\x1e")[1:]:
+        parts = record.split("\0")
+        rev, ctime, author, subject = (parts[0].split("\x1f") + ["", "", "", ""])[:4]
+        names = [p.lstrip("\n") for p in parts[1:]]
+        files = []
+        for i in range(0, len(names) - 1, 2):
+            change, path = names[i], names[i + 1]
+            if not change or path in HUB_NOISE:
+                continue
+            files.append({"path": path, "change": change[0] if change[0] in "AD" else "M"})
+        m = MACHINE_IN_MESSAGE.match(subject)
+        versions.append(
+            {
+                "rev": rev,
+                "short": rev[:7],
+                "time": int(ctime or 0),
+                "machine": m.group(1) if m else author,
+                "message": subject,
+                "files": files,
+            }
+        )
+    return versions
+
+
+def cmd_history(cfg: dict, limit: int = 50, path: str | None = None) -> dict:
+    if path is not None:
+        check_path(path)
+    fetch_quietly(cfg)
+    if not history_ready(cfg):
+        return {"ok": True, "versions": []}
+    args = [
+        "--literal-pathspecs",
+        "log",
+        "-z",
+        "--no-merges",
+        "--no-renames",
+        "--name-status",
+        "--full-diff",
+        "--format=%x1e%H%x1f%ct%x1f%an%x1f%s",
+        f"--max-count={max(1, min(int(limit), 500))}",
+        main_ref(cfg),
+        "--",
+    ]
+    if path is not None:
+        args.append(path)
+    return {"ok": True, "versions": parse_log(git(cfg, *args).stdout)}
+
+
+def capped(text: str) -> tuple[str, bool]:
+    data = text.encode()
+    if len(data) <= SHOW_CAP:
+        return text, False
+    return data[:SHOW_CAP].decode(errors="ignore"), True
+
+
+def object_type(cfg: dict, rev: str, path: str) -> str:
+    proc = git(cfg, "cat-file", "-t", f"{rev}:{path}", check=False)
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def cmd_show(cfg: dict, rev: str, path: str) -> dict:
+    check_rev(rev)
+    check_path(path)
+    if not history_ready(cfg):
+        raise SyncError("There is no memory history on this computer yet.")
+    full = resolve_rev(cfg, rev)
+    kind = object_type(cfg, full, path)
+    if kind and kind != "blob":
+        raise SyncError("That is a folder, not a file.")
+    text = git(cfg, "cat-file", "blob", f"{full}:{path}").stdout if kind else ""
+    diff = git(
+        cfg,
+        "--literal-pathspecs",
+        "show",
+        "--format=",
+        "-m",
+        "--first-parent",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-renames",
+        full,
+        "--",
+        path,
+    ).stdout
+    text, truncated = capped(text)
+    diff, _ = capped(diff)
+    return {
+        "ok": True,
+        "rev": full,
+        "path": path,
+        "text": text,
+        "exists": bool(kind),
+        "truncated": truncated,
+        "diff": diff,
+    }
+
+
+def restore_tree(cfg: dict, rev: str, paths: tuple[str, ...]) -> int:
+    """Makes `paths` in the hub's working tree and index what they were at
+    `rev`. Returns how many files that changes."""
+    git(cfg, "--literal-pathspecs", "rm", "-r", "-q", "--ignore-unmatch", "--", *paths)
+    for path in paths:
+        if object_type(cfg, rev, path):
+            git(cfg, "--literal-pathspecs", "checkout", rev, "--", path)
+    git(cfg, "add", "-A")
+    staged = git(cfg, "diff", "--cached", "--name-only", "-z").stdout
+    return len([p for p in staged.split("\0") if p])
+
+
+def cmd_restore(cfg: dict, rev: str, path: str | None = None) -> dict:
+    """Brings back an old version as a new commit, then shares and applies it
+    the way a sync does."""
+    if not cfg.get("sync"):
+        return {"ok": False, "error": "Memory sync is off on this computer; turn it on to restore."}
+    check_rev(rev)
+    if path is not None:
+        check_path(path)
+    with sync_lock(wait=True):
+        first = sync_locked(cfg)
+        if not first.get("ok"):
+            return first
+        full = resolve_rev(cfg, rev)
+        paths = (path,) if path is not None else HISTORY_ROOTS
+        try:
+            changed = restore_tree(cfg, full, paths)
+            if not changed:
+                return {
+                    "ok": True,
+                    "rev": git(cfg, "rev-parse", "HEAD").stdout.strip(),
+                    "restored": full[:7],
+                    "files": 0,
+                }
+            what = path if path is not None else "memory"
+            git(cfg, "commit", "-q", "-m", f"Restored {what} to {full[:7]} from {cfg.get('machine')}")
+        except SyncError:
+            git(cfg, "reset", "-q", "--hard", "HEAD", check=False)
+            raise
+        new = git(cfg, "rev-parse", "HEAD").stdout.strip()
+        # Apply before syncing, or the sync would read the old files back in.
+        apply_hub(cfg, load_manifest(), local_files(cfg))
+        second = sync_locked(cfg)
+        if not second.get("ok"):
+            return second
+    return {"ok": True, "rev": new, "restored": full[:7], "files": changed}
 
 
 # ---------------------------------------------------------------------------
@@ -1384,6 +1614,15 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("desktop")
     d.add_argument("action")
     d.add_argument("value", nargs="?")
+    hs = sub.add_parser("history")
+    hs.add_argument("--limit", type=int, default=50)
+    hs.add_argument("--path")
+    sh = sub.add_parser("show")
+    sh.add_argument("rev")
+    sh.add_argument("path")
+    rs = sub.add_parser("restore")
+    rs.add_argument("rev")
+    rs.add_argument("--path")
     hi = sub.add_parser("hub-init")
     hi.add_argument("--path", default="~/multiplex-memory.git")
     hi.add_argument("--pubkey", default="")
@@ -1438,6 +1677,18 @@ def main(argv: list[str] | None = None) -> int:
         try:
             res = cmd_desktop(args.action, args.value)
         except (OSError, subprocess.SubprocessError, ValueError) as e:
+            res = {"ok": False, "error": str(e)}
+        out(res)
+        return 0 if res.get("ok") else 1
+    elif args.cmd in ("history", "show", "restore"):
+        try:
+            if args.cmd == "history":
+                res = cmd_history(cfg, args.limit, args.path)
+            elif args.cmd == "show":
+                res = cmd_show(cfg, args.rev, args.path)
+            else:
+                res = cmd_restore(cfg, args.rev, args.path)
+        except (SyncError, subprocess.TimeoutExpired, OSError) as e:
             res = {"ok": False, "error": str(e)}
         out(res)
         return 0 if res.get("ok") else 1

@@ -373,6 +373,173 @@ class RelayTest(Base):
             self.assertGreaterEqual(time.time() - start, 0.5)
 
 
+class HistoryTest(Base):
+    def write(self, m: Machine, rel: str, text: str):
+        p = m.claude / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def hub_log(self) -> list[str]:
+        proc = subprocess.run(
+            ["git", "-C", str(self.hub), "log", "--format=%s", "main"], capture_output=True, text=True, check=True
+        )
+        return proc.stdout.splitlines()
+
+    def three_versions(self) -> list[dict]:
+        """alpha writes v1, beta changes it to v2 and adds a skill, alpha adds notes."""
+        self.write(self.a, "CLAUDE.md", "v1\n")
+        self.assertTrue(self.a.sync()["ok"])
+        self.assertTrue(self.b.sync()["ok"])
+        self.write(self.b, "CLAUDE.md", "v2\n")
+        self.write(self.b, "skills/x/SKILL.md", "skill")
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertTrue(self.a.sync()["ok"])
+        self.write(self.a, "commands/notes.md", "notes")
+        self.assertTrue(self.a.sync()["ok"])
+        with self.a.use():
+            return agent.cmd_history(self.a.cfg())["versions"]
+
+    def test_history_lists_versions_newest_first(self):
+        versions = self.three_versions()
+        self.assertEqual([v["machine"] for v in versions], ["alpha", "beta", "alpha"])
+        self.assertEqual(versions[0]["files"], [{"path": "claude/commands/notes.md", "change": "A"}])
+        self.assertEqual(
+            sorted(versions[1]["files"], key=lambda f: f["path"]),
+            [{"path": "claude/CLAUDE.md", "change": "M"}, {"path": "claude/skills/x/SKILL.md", "change": "A"}],
+        )
+        # README.md and .gitattributes are left out.
+        self.assertEqual(versions[2]["files"], [{"path": "claude/CLAUDE.md", "change": "A"}])
+        for v in versions:
+            self.assertRegex(v["rev"], r"^[0-9a-f]{40}$")
+            self.assertEqual(v["short"], v["rev"][:7])
+            self.assertIsInstance(v["time"], int)
+            self.assertEqual(v["message"], f"Memory from {v['machine']}")
+        with self.a.use():
+            self.assertEqual(len(agent.cmd_history(self.a.cfg(), limit=1)["versions"]), 1)
+
+    def test_history_of_one_path(self):
+        versions = self.three_versions()
+        with self.a.use():
+            only = agent.cmd_history(self.a.cfg(), path="claude/CLAUDE.md")["versions"]
+        self.assertEqual([v["rev"] for v in only], [versions[1]["rev"], versions[2]["rev"]])
+
+    def test_history_works_offline(self):
+        versions = self.three_versions()
+        with self.a.use():
+            offline = agent.cmd_history(self.a.cfg(remote=str(self.root / "missing.git")))
+        self.assertTrue(offline["ok"])
+        self.assertEqual([v["rev"] for v in offline["versions"]], [v["rev"] for v in versions])
+
+    def test_show_returns_old_text_and_diff(self):
+        versions = self.three_versions()
+        with self.a.use():
+            old = agent.cmd_show(self.a.cfg(), versions[2]["short"], "claude/CLAUDE.md")
+            self.assertEqual(old["text"], "v1\n")
+            self.assertTrue(old["exists"])
+            self.assertFalse(old["truncated"])
+            self.assertEqual(old["rev"], versions[2]["rev"])
+            self.assertIn("+v1", old["diff"])
+            changed = agent.cmd_show(self.a.cfg(), versions[1]["rev"], "claude/CLAUDE.md")
+            self.assertEqual(changed["text"], "v2\n")
+            self.assertIn("-v1", changed["diff"])
+            self.assertIn("+v2", changed["diff"])
+            missing = agent.cmd_show(self.a.cfg(), versions[2]["rev"], "claude/commands/notes.md")
+            self.assertEqual((missing["text"], missing["exists"]), ("", False))
+
+    def test_restoring_one_file_reaches_the_other_machine(self):
+        versions = self.three_versions()
+        self.write(self.b, "CLAUDE.md", "v3\n")
+        self.assertTrue(self.b.sync()["ok"])
+        with self.a.use():
+            res = agent.cmd_restore(self.a.cfg(), versions[2]["short"], "claude/CLAUDE.md")
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["files"], 1)
+            self.assertEqual(res["restored"], versions[2]["short"])
+            newest = agent.cmd_history(self.a.cfg())["versions"][0]
+        self.assertEqual(newest["rev"], res["rev"])
+        self.assertEqual(newest["message"], f"Restored claude/CLAUDE.md to {versions[2]['short']} from alpha")
+        self.assertEqual(newest["machine"], "alpha")
+        self.assertEqual(self.hub_log()[0], newest["message"])
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v1\n")
+        self.assertTrue((self.a.claude / "skills/x/SKILL.md").exists())
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "v1\n")
+        # A later sync does not undo it.
+        self.assertTrue(self.a.sync()["ok"])
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v1\n")
+
+    def test_restoring_all_memory_removes_later_files(self):
+        versions = self.three_versions()
+        with self.a.use():
+            res = agent.cmd_restore(self.a.cfg(), versions[2]["rev"])
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["files"], 3)
+        self.assertEqual(self.hub_log()[0], f"Restored memory to {versions[2]['short']} from alpha")
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v1\n")
+        self.assertFalse((self.a.claude / "skills/x/SKILL.md").exists())
+        self.assertFalse((self.a.claude / "commands/notes.md").exists())
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "v1\n")
+        self.assertFalse((self.b.claude / "skills/x/SKILL.md").exists())
+        self.assertFalse((self.b.claude / "commands/notes.md").exists())
+
+    def test_restore_without_a_change_makes_no_commit(self):
+        versions = self.three_versions()
+        before = self.hub_log()
+        with self.a.use():
+            res = agent.cmd_restore(self.a.cfg(), versions[1]["rev"], "claude/CLAUDE.md")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["files"], 0)
+        self.assertEqual(self.hub_log(), before)
+
+    def test_restore_refused_when_sync_is_off(self):
+        versions = self.three_versions()
+        with self.a.use():
+            res = agent.cmd_restore(self.a.cfg(sync=False), versions[2]["rev"])
+        self.assertEqual(res, {"ok": False, "error": "Memory sync is off on this computer; turn it on to restore."})
+
+    def test_bad_versions_and_paths_are_refused(self):
+        versions = self.three_versions()
+        rev = versions[2]["rev"]
+        bad_paths = (
+            "claude/../../etc/passwd",
+            "/etc/passwd",
+            "-x",
+            "--output=/tmp/x",
+            "README.md",
+            "claude/./CLAUDE.md",
+            "claude/",
+            "",
+        )
+        with self.a.use():
+            cfg = self.a.cfg()
+            for path in bad_paths:
+                with self.assertRaises(agent.SyncError, msg=path):
+                    agent.cmd_show(cfg, rev, path)
+                with self.assertRaises(agent.SyncError, msg=path):
+                    agent.cmd_restore(cfg, rev, path)
+                with self.assertRaises(agent.SyncError, msg=path):
+                    agent.cmd_history(cfg, path=path)
+            for bad in ("HEAD", "main", "abc", "-1234567", rev.upper(), rev + "0", "deadbeefdeadbeef"):
+                with self.assertRaises(agent.SyncError, msg=bad):
+                    agent.cmd_show(cfg, bad, "claude/CLAUDE.md")
+            # A commit that exists but is not part of the hub's history.
+            agent.git(cfg, "commit", "-q", "--allow-empty", "-m", "stray")
+            stray = agent.git(cfg, "rev-parse", "HEAD").stdout.strip()
+            agent.git(cfg, "reset", "-q", "--hard", "HEAD~1")
+            with self.assertRaises(agent.SyncError):
+                agent.cmd_show(cfg, stray, "claude/CLAUDE.md")
+            with self.assertRaises(agent.SyncError):
+                agent.cmd_restore(cfg, stray)
+        # Through the command line the error is JSON.
+        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg()):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = agent.main(["show", rev, "/etc/passwd"])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(buf.getvalue()), {"ok": False, "error": "bad path"})
+
+
 class HubInitTest(Base):
     def test_hub_init_makes_a_bare_repo_and_a_git_only_key(self):
         with self.a.use():
