@@ -35,27 +35,27 @@ void _drop(VaultStore store, String hostId, int to) {
 }
 
 void main() {
-  test('rows follow the saved order, grouped, with Other hosts last', () async {
+  test('rows follow the saved order, grouped, with Other servers last', () async {
     final store = await _store();
-    expect(_rows(store), ['#Web', 'w1', 'w2', '#Databases', 'd1', '#Other hosts', 'x1', 'x2']);
+    expect(_rows(store), ['#Web', 'w1', 'w2', '#Databases', 'd1', '#Other servers', 'x1', 'x2']);
   });
 
   test('dragging within a group changes the order', () async {
     final store = await _store();
     _drop(store, 'w2', 1); // to the top of Web
-    expect(_rows(store), ['#Web', 'w2', 'w1', '#Databases', 'd1', '#Other hosts', 'x1', 'x2']);
+    expect(_rows(store), ['#Web', 'w2', 'w1', '#Databases', 'd1', '#Other servers', 'x1', 'x2']);
   });
 
   test('dropping under another heading moves the host into that group', () async {
     final store = await _store();
     _drop(store, 'x2', 4); // just below the Databases heading
-    expect(_rows(store), ['#Web', 'w1', 'w2', '#Databases', 'x2', 'd1', '#Other hosts', 'x1']);
+    expect(_rows(store), ['#Web', 'w1', 'w2', '#Databases', 'x2', 'd1', '#Other servers', 'x1']);
     expect(store.host('x2')!.groupId, 'db');
   });
 
-  test('a host can leave its group through the Other hosts heading', () async {
+  test('a host can leave its group through the Other servers heading', () async {
     final store = await _store();
-    _drop(store, 'd1', 7); // after x1 in Other hosts (indexes after removal)
+    _drop(store, 'd1', 7); // after x1 in Other servers (indexes after removal)
     expect(store.host('d1')!.groupId, isNull);
     expect(_rows(store).last, 'd1');
   });
@@ -86,6 +86,6 @@ void main() {
     store.moveHost('x1', 1); // only ungrouped host: no change
     await store.flush();
     final reopened = await VaultStore.open(backend);
-    expect(_rows(reopened), ['#Web', 'w2', 'w1', '#Other hosts', 'x1']);
+    expect(_rows(reopened), ['#Web', 'w2', 'w1', '#Other servers', 'x1']);
   });
 }

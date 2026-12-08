@@ -105,7 +105,7 @@ class _HostEditorScreenState extends State<HostEditorScreen> {
 
   Future<bool> _confirmDiscard() async {
     if (!_changed) return true;
-    return Confirm.ask(context, title: 'Discard changes?', message: 'Your changes to this host are not saved.', action: 'Discard');
+    return Confirm.ask(context, title: 'Discard changes?', message: 'Your changes are not saved.', action: 'Discard');
   }
 
   @override
@@ -120,7 +120,7 @@ class _HostEditorScreenState extends State<HostEditorScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_isNew ? 'New host' : 'Edit host'),
+          title: Text(_isNew ? 'New server' : 'Connection details'),
           actions: [TextButton(onPressed: _save, child: const Text('Save'))],
         ),
         body: ListenableBuilder(
@@ -188,7 +188,7 @@ class _HostEditorScreenState extends State<HostEditorScreen> {
                       usesKey: _auth != AuthMode.password,
                     ),
                     const SizedBox(height: 24),
-                    FilledButton(onPressed: _save, child: Text(_isNew ? 'Save host' : 'Save changes')),
+                    FilledButton(onPressed: _save, child: Text(_isNew ? 'Save server' : 'Save changes')),
                   ],
                 ),
               ),

@@ -472,7 +472,7 @@ void main() {
       await show(tester, const AiHomeScreen());
       await tester.tap(find.text('Sync all now'));
       await tester.pump();
-      expect(find.text('No companion computer is connected'), findsOneWidget);
+      expect(find.text('No computer with AI is connected'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
     });
   });

@@ -44,7 +44,6 @@ class HostArrangement {
   factory HostArrangement.of(VaultStore store) {
     // Paired computers have their own cards above the list.
     final hosts = store.hosts.where((h) => !h.computer).toList();
-    final hasComputers = hosts.length != store.hosts.length;
     final groups = store.groups;
     final entries = <HostListEntry>[];
     for (final group in groups) {
@@ -52,10 +51,10 @@ class HostArrangement {
       entries.addAll(hosts.where((h) => h.groupId == group.id).map(HostEntry.new));
     }
     final ungrouped = hosts.where((h) => store.group(h.groupId) == null).toList();
-    // With groups around, the "Other hosts" heading stays visible even when
-    // empty, so a host can be dragged out of its group.
+    // With groups around, the "Other servers" heading stays visible even
+    // when empty, so a server can be dragged out of its group.
     if (ungrouped.isNotEmpty || groups.isNotEmpty) {
-      entries.add(GroupEntry(null, groups.isEmpty ? (hasComputers ? 'Servers' : 'All hosts') : 'Other hosts'));
+      entries.add(GroupEntry(null, groups.isEmpty ? 'Servers' : 'Other servers'));
       entries.addAll(ungrouped.map(HostEntry.new));
     }
     return HostArrangement(entries);

@@ -44,8 +44,8 @@ class HostTile extends StatelessWidget {
     final ok = await Confirm.ask(
       context,
       title: 'Delete ${host.title}?',
-      message: tunnels == 0 ? 'The saved host and its password are removed.' : 'The saved host, its password and its $tunnels tunnels are removed.',
-      action: 'Delete host',
+      message: tunnels == 0 ? 'The saved server and its password are removed.' : 'The saved server, its password and its $tunnels tunnels are removed.',
+      action: 'Delete server',
     );
     if (!ok || !context.mounted) return;
     final saved = host;

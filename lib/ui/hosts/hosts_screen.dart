@@ -112,7 +112,7 @@ class _HostsScreenState extends State<HostsScreen> {
             ListTile(
               leading: const Icon(Icons.qr_code_scanner),
               title: const Text('Pair a computer'),
-              subtitle: const Text('Scan the code `multiplex pair` shows: desktop, files and AI'),
+              subtitle: const Text('Scan the code it shows: desktop, files and AI'),
               onTap: () => Navigator.pop(context, true),
             ),
             ListTile(
@@ -304,7 +304,7 @@ class _GroupMenu extends StatelessWidget {
     final ok = await Confirm.ask(
       context,
       title: 'Delete the group "${group.name}"?',
-      message: 'The hosts in it are kept and move to "Other hosts".',
+      message: 'The servers in it are kept and move to "Other servers".',
       action: 'Delete group',
     );
     if (ok && context.mounted) AppScope.store(context).deleteGroup(group.id);
