@@ -50,6 +50,8 @@ class _RootPasswordDialogState extends State<RootPasswordDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    // Scrolls when the keyboard leaves little room.
+    scrollable: true,
     title: Text('Root password for ${widget.machine}'),
     content: Column(
       mainAxisSize: MainAxisSize.min,

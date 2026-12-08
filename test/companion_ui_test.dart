@@ -22,6 +22,7 @@ import 'package:multiplex/ui/hosts/host_editor_screen.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
 import 'package:multiplex/ui/companion/memory_setup_screen.dart';
+import 'package:multiplex/ui/companion/root_password_dialog.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
 
 import 'security/fakes.dart';
@@ -477,5 +478,26 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.companion.relay, RelayMode.locked);
     });
+  });
+
+  testWidgets('the root password dialog fits above the keyboard', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 2.75;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 1000);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => RootPasswordDialog.ask(context, 'omarchy', offerRemember: true),
+            child: const Text('ask'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('ask'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Save'), findsOneWidget);
   });
 }
