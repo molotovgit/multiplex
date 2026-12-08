@@ -1,10 +1,8 @@
 import 'package:flutter/services.dart';
 
-import 'agent_notices.dart';
-
 /// Something Android asked the app to do from outside: a tap on a host in
-/// the home-screen widget, files shared from another app, a tap on a
-/// notification of the AI's waiting questions, or one about a coding agent.
+/// the home-screen widget, files shared from another app, an app shortcut,
+/// or a tap on a notification of the AI's waiting questions.
 sealed class IncomingAction {
   const IncomingAction();
 
@@ -33,9 +31,6 @@ sealed class IncomingAction {
       case 'go':
         final (id, what) = (raw['hostId'], raw['what']);
         return id is String && id.isNotEmpty && what is String && GoAction.places.contains(what) ? GoAction(id, what) : null;
-      case 'agent':
-        final place = AgentPlace.decode(raw['details']);
-        return place == null ? null : OpenAgentAction(place);
       case 'inbox':
         return const OpenInboxAction();
     }
@@ -66,13 +61,6 @@ class ShareAction extends IncomingAction {
   final String? text;
 }
 
-/// A tap on the notification about a coding agent: open that agent.
-class OpenAgentAction extends IncomingAction {
-  const OpenAgentAction(this.place);
-
-  final AgentPlace place;
-}
-
 /// A shortcut on the app's icon: straight to a thing on a computer.
 class GoAction extends IncomingAction {
   const GoAction(this.hostId, this.what);
@@ -90,7 +78,7 @@ class ShareFailedAction extends IncomingAction {
   const ShareFailedAction();
 }
 
-/// Show what Claude waits for (the companion inbox).
+/// Show what the AI waits for (the companion inbox).
 class OpenInboxAction extends IncomingAction {
   const OpenInboxAction();
 }

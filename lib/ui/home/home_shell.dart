@@ -45,9 +45,14 @@ class HomeShell extends StatefulWidget {
   /// Finds the floating bar in tests.
   static const floatingBarKey = ValueKey('floating-nav');
 
-  /// Opens the AI tab, from anywhere inside the shell.
-  static void showAi(BuildContext context) =>
-      context.findAncestorStateOfType<_HomeShellState>()?._select(_HomeShellState._aiIndex);
+  /// Opens the AI tab, from anywhere in the app: pages open over the tabs
+  /// are closed first.
+  static void showAi(BuildContext context) {
+    final shell = context.findAncestorStateOfType<_HomeShellState>() ?? _HomeShellState._shown;
+    if (shell == null) return;
+    Navigator.of(shell.context).popUntil((route) => route.isFirst);
+    shell._select(_HomeShellState._aiIndex);
+  }
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -67,6 +72,10 @@ class _HomeShellState extends State<HomeShell> {
   ];
 
   late int _index = _firstRun ? _aiIndex : 0;
+
+  /// The shell on screen, for [HomeShell.showAi] from pages open over it
+  /// (and from what sits above it), which are not inside it.
+  static _HomeShellState? _shown;
 
   /// The companion's first run (see CompanionFirstRun) lands on the AI tab.
   bool get _firstRun => CompanionScope.read(context) != null && !AppScope.store(context).companion.onboarded;
@@ -101,7 +110,14 @@ class _HomeShellState extends State<HomeShell> {
   int? _target;
 
   @override
+  void initState() {
+    super.initState();
+    _shown = this;
+  }
+
+  @override
   void dispose() {
+    if (_shown == this) _shown = null;
     _pager.dispose();
     super.dispose();
   }

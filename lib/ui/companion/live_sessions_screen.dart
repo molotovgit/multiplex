@@ -2,10 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../companion/companion_agent.dart';
+import '../../companion/companion_scope.dart';
 import '../../companion/live_sessions.dart';
+import '../../data/models.dart';
 import '../common/widgets.dart';
+import '../home/home_shell.dart';
+import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
 import 'inbox_sheet.dart';
 
@@ -40,6 +45,19 @@ class LiveSessionsScreen extends StatefulWidget {
           builder: (_) => LiveSessionsScreen(agent: agent, machineName: machineName),
         ),
       );
+
+  /// The running AIs of [host] when it has the companion (connecting to
+  /// it first); otherwise the AI tab, where a computer is given it.
+  static Future<void> openOn(BuildContext context, Host host) async {
+    final companion = CompanionScope.read(context);
+    if (companion == null || !AppScope.store(context).companion.isMachine(host.id)) {
+      HomeShell.showAi(context);
+      return;
+    }
+    final session = await HostConnector.connect(context, host);
+    if (session == null || !context.mounted) return;
+    await open(context, companion.agentFor(session), host.title);
+  }
 
   @override
   State<LiveSessionsScreen> createState() => _LiveSessionsScreenState();

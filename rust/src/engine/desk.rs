@@ -74,6 +74,6 @@ mod tests {
         let help = "multiplex: the Omarchy side of Multiplex\n\n  multiplex pair              Show a QR code\n  multiplex speaker           The phone as a loudspeaker\n";
         assert!(problem(Some(2), help).to_string().contains("older than this app"));
         // Exit code 2 for another reason keeps its own words.
-        assert_eq!(problem(Some(2), "multiplex: usage: multiplex herd state | watch | do <action>").to_string(), "Usage: multiplex herd state | watch | do <action>");
+        assert_eq!(problem(Some(2), "multiplex: usage: multiplex desk state | watch").to_string(), "Usage: multiplex desk state | watch");
     }
 }

@@ -1,0 +1,158 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:multiplex/app/app_scope.dart';
+import 'package:multiplex/app/theme.dart';
+import 'package:multiplex/companion/companion_scope.dart';
+import 'package:multiplex/companion/companion_service.dart';
+import 'package:multiplex/data/models.dart';
+import 'package:multiplex/data/vault_backend.dart';
+import 'package:multiplex/data/vault_store.dart';
+import 'package:multiplex/platform/incoming_actions.dart';
+import 'package:multiplex/platform/incoming_actions_handler.dart';
+import 'package:multiplex/sessions/session_manager.dart';
+import 'package:multiplex/src/rust/api/ssh.dart';
+import 'package:multiplex/src/rust/api/ssh_types.dart';
+import 'package:multiplex/ui/companion/ai_home_screen.dart';
+import 'package:multiplex/ui/companion/live_sessions_screen.dart';
+import 'package:multiplex/ui/computers/computer_screen.dart';
+import 'package:multiplex/ui/home/home_shell.dart';
+
+const _desk = Host(id: 'c', label: 'Desk', address: 'desk', username: 'me', computer: true);
+
+/// A companion computer that is connected and runs no AI right now.
+class _Companion implements SshSession {
+  @override
+  bool isConnected() => true;
+
+  @override
+  SessionInfo info() => const SessionInfo(
+    host: 'desk',
+    port: 22,
+    username: 'me',
+    hostKey: HostKeyInfo(algorithm: 'ssh-ed25519', fingerprint: 'SHA256:test', publicKey: 'ssh-ed25519 AAAA test'),
+    kex: 'mlkem768x25519-sha256',
+    postQuantum: true,
+  );
+
+  @override
+  Future<ExecOutput> exec({required String command, required int maxBytes}) async =>
+      ExecOutput(stdout: jsonEncode({'ok': true, 'sessions': []}), stderr: '', exitCode: 0, truncated: false);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// The connection to the desk, already open (and nothing else to show).
+class _Connected extends SessionManager {
+  _Connected(super.store);
+
+  final _open = LiveSession(id: 's-c', host: _desk, ssh: _Companion());
+
+  @override
+  LiveSession? sessionFor(String hostId) => hostId == _open.host.id ? _open : null;
+}
+
+/// What Android hands the app, given by the test.
+class _Incoming implements IncomingChannel {
+  final waiting = <IncomingAction>[];
+  void Function()? _onChanged;
+
+  void push(IncomingAction action) {
+    waiting.add(action);
+    _onChanged?.call();
+  }
+
+  @override
+  void listen(void Function() onChanged) => _onChanged = onChanged;
+
+  @override
+  void stop() => _onChanged = null;
+
+  @override
+  Future<List<IncomingAction>> take() async {
+    final all = List.of(waiting);
+    waiting.clear();
+    return all;
+  }
+}
+
+void main() {
+  late VaultStore store;
+  late SessionManager sessions;
+  late CompanionService companion;
+  late _Incoming incoming;
+
+  Future<void> open(WidgetTester tester, {required bool hasCompanion}) async {
+    tester.view.physicalSize = const Size(420, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    store = await VaultStore.open(MemoryBackend());
+    store.saveHost(_desk);
+    store.updateCompanion(store.companion.copyWith(onboarded: true, machines: [if (hasCompanion) _desk.id]));
+    sessions = _Connected(store);
+    companion = CompanionService(store, sessions, notify: (_, _) async {});
+    incoming = _Incoming();
+    await tester.pumpWidget(
+      AppScope(
+        vault: store,
+        manager: sessions,
+        child: MaterialApp(
+          theme: AppTheme.build(store.activeTheme),
+          builder: (context, child) => CompanionScope(service: companion, child: child!),
+          home: IncomingActionsHandler(channel: incoming, child: const HomeShell()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  /// Takes the tree down, so polling screens stop their timers.
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
+    companion.dispose();
+    sessions.dispose();
+  }
+
+  Future<void> tapAgents(WidgetTester tester) async {
+    await tester.tap(find.text('Desk'));
+    await tester.pumpAndSettle();
+    final tile = find.descendant(of: find.byType(ComputerScreen), matching: find.text('Agents'));
+    await tester.scrollUntilVisible(tile, 120, scrollable: find.descendant(of: find.byType(ComputerScreen), matching: find.byType(Scrollable)).first);
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets("a computer's Agents tile opens its running AIs when it has the companion", (tester) async {
+    await open(tester, hasCompanion: true);
+    await tapAgents(tester);
+    expect(find.byType(LiveSessionsScreen), findsOneWidget);
+    expect(tester.widget<LiveSessionsScreen>(find.byType(LiveSessionsScreen)).machineName, 'Desk');
+    await close(tester);
+  });
+
+  testWidgets("a computer's Agents tile opens the AI tab when it does not have the companion", (tester) async {
+    await open(tester, hasCompanion: false);
+    await tapAgents(tester);
+    expect(find.byType(ComputerScreen), findsNothing, reason: 'the page over the tabs is closed');
+    expect(find.byType(LiveSessionsScreen), findsNothing);
+    expect(find.byType(AiHomeScreen).hitTestable(), findsOneWidget);
+    await close(tester);
+  });
+
+  testWidgets('the Agents shortcut goes the same way', (tester) async {
+    await open(tester, hasCompanion: false);
+    incoming.push(const GoAction('c', 'agents'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AiHomeScreen).hitTestable(), findsOneWidget);
+    await close(tester);
+
+    await open(tester, hasCompanion: true);
+    incoming.push(const GoAction('c', 'agents'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<LiveSessionsScreen>(find.byType(LiveSessionsScreen)).machineName, 'Desk');
+    await close(tester);
+  });
+}

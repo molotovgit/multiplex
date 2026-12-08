@@ -3,10 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../data/models.dart';
-import '../../data/resume_place.dart';
 import '../computers/computer_screen.dart';
-import '../computers/agents_screen.dart';
-import '../../sessions/herd_hub.dart';
 import '../../sessions/computer_links.dart';
 import '../computers/computer_sharing_screen.dart';
 import '../settings/settings_widgets.dart';
@@ -62,7 +59,7 @@ class _HostsScreenState extends State<HostsScreen> {
       ),
       floatingActionButton: FloatingActionButton.extended(onPressed: () => _openEditor(), icon: const Icon(Icons.add), label: const Text('New host')),
       body: ListenableBuilder(
-        listenable: Listenable.merge([store, sessions, ?HerdHub.app, ?ComputerLinks.app]),
+        listenable: Listenable.merge([store, sessions, ?ComputerLinks.app]),
         builder: (context, _) {
           final hosts = store.hosts;
           if (hosts.isEmpty && _query.isEmpty) {
@@ -77,9 +74,7 @@ class _HostsScreenState extends State<HostsScreen> {
           final header = [
             const UpdateBanner(),
             _SearchField(controller: _search, onChanged: _onQuery),
-            ..._agents(context),
             ..._arrived(context, computers),
-            ..._continue(context, store.settings.resume, computers),
             if (computers.isNotEmpty) ...[
               const SectionHeader('Computers'),
               for (final computer in computers) ComputerCard(key: ValueKey('computer-${computer.id}'), host: computer),
@@ -136,74 +131,15 @@ class _HostsScreenState extends State<HostsScreen> {
     ];
   }
 
-  /// The agents that want the owner, on whichever connected computer:
-  /// those that wait for an answer first, then those that finished. One
-  /// tap goes from Home to the agent itself.
-  List<Widget> _agents(BuildContext context) {
-    final wanting = HerdHub.app?.wanting ?? const <HubAgent>[];
-    if (wanting.isEmpty) return const [];
-    final colors = AppColorsTheme.of(context);
-    // Home is for what comes first; the rest is one tap further.
-    const most = 5;
-    return [
-      const SectionHeader('Agents'),
-      for (final (:host, :agent) in wanting.take(most))
-        ListTile(
-          key: ValueKey('agent-${host.id}-${agent.session}-${agent.pane}'),
-          leading: Icon(agentLook(colors, agent.status).icon, color: agentLook(colors, agent.status).color),
-          title: Text(agent.title.isEmpty ? agent.name : agent.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${agentLook(colors, agent.status).label} · ${agent.name} · ${host.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => AgentsScreen.show(
-            context,
-            host,
-            place: ResumePlace(hostId: host.id, session: agent.session, pane: agent.pane, title: agent.title, agent: agent.name),
-          ),
-        ),
-      if (wanting.length > most)
-        ListTile(
-          key: const ValueKey('agents-more'),
-          leading: const SizedBox(width: 24),
-          title: Text('${wanting.length - most} more'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => AgentsScreen.show(context, wanting[most].host),
-        ),
-    ];
-  }
-
-  /// Where the owner last was with an agent or a terminal, one tap away:
-  /// nothing when there is no such place, or its computer is gone.
-  List<Widget> _continue(BuildContext context, Map<String, dynamic> saved, List<Host> computers) {
-    final place = ResumePlace.fromJson(saved);
-    final host = place == null ? null : computers.where((h) => h.id == place.hostId).firstOrNull;
-    if (place == null || host == null) return const [];
-    return [
-      const SectionHeader('Continue'),
-      ListTile(
-        key: const ValueKey('continue'),
-        leading: Icon(place.agent.isEmpty ? Icons.terminal : Icons.smart_toy_outlined),
-        title: Text(place.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text('${place.agent.isEmpty ? 'Terminal' : place.agent} on ${host.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => AgentsScreen.show(context, host, place: place),
-      ),
-    ];
-  }
-
   /// Hosts matching the search, plus "connect to user@host" when the text
   /// looks like an address.
   List<Widget> _searchResults(List<Host> hosts) {
     final q = _query.toLowerCase();
     final matches = hosts.where((h) => '${h.label} ${h.address} ${h.username}'.toLowerCase().contains(q)).toList();
     final quick = QuickTarget.parse(_query);
-    final colors = AppColorsTheme.of(context);
-    // One search for everything one could want to go to: an agent on any
-    // connected computer, and anything a paired computer offers ("camera",
-    // "files"), each one tap from the thing itself.
-    final agents = [
-      for (final one in HerdHub.app?.all ?? const <HubAgent>[])
-        if ('${one.agent.title} ${one.agent.name} ${one.agent.folder} ${one.agent.workspace}'.toLowerCase().contains(q)) one,
-    ];
+    // One search for everything one could want to go to: anything a
+    // paired computer offers ("camera", "files"), one tap from the thing
+    // itself.
     final features = [
       for (final host in hosts.where((host) => host.computer))
         for (final (group, list) in ComputerScreen.featuresOf(context, host))
@@ -212,25 +148,12 @@ class _HostsScreenState extends State<HostsScreen> {
     ];
     return [
       if (quick != null) QuickConnectTile(target: quick),
-      if (matches.isEmpty && quick == null && agents.isEmpty && features.isEmpty)
+      if (matches.isEmpty && quick == null && features.isEmpty)
         const Padding(
           padding: EdgeInsets.all(32),
           child: Center(child: Text('Nothing matches. Try a name, an address, or what you want to do.')),
         ),
       for (final host in matches) HostTile(host: host),
-      if (agents.isNotEmpty) const SectionHeader('Agents'),
-      for (final (:host, :agent) in agents.take(8))
-        ListTile(
-          key: ValueKey('found-agent-${host.id}-${agent.session}-${agent.pane}'),
-          leading: Icon(agentLook(colors, agent.status).icon, color: agentLook(colors, agent.status).color),
-          title: Text(agent.title.isEmpty ? agent.name : agent.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${agentLook(colors, agent.status).label} · ${agent.name} · ${host.title}', maxLines: 1, overflow: TextOverflow.ellipsis),
-          onTap: () => AgentsScreen.show(
-            context,
-            host,
-            place: ResumePlace(hostId: host.id, session: agent.session, pane: agent.pane, title: agent.title, agent: agent.name),
-          ),
-        ),
       if (features.isNotEmpty) const SectionHeader('Go to'),
       for (final (:host, :feature) in features.take(12))
         ListTile(

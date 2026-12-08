@@ -6,14 +6,11 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
-import 'api/agents.dart';
 import 'api/app.dart';
 import 'api/desk.dart';
 import 'api/desk_types.dart';
 import 'api/desktop.dart';
 import 'api/desktop_types.dart';
-import 'api/herd.dart';
-import 'api/herd_types.dart';
 import 'api/keys.dart';
 import 'api/pairing.dart';
 import 'api/screen.dart';
@@ -68,10 +65,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_FileTransferPtr => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFileTransfer;
-
-  CrossPlatformFinalizerArg
-  get rust_arc_decrement_strong_count_HerdWatchPtr => wire
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch;
 
   CrossPlatformFinalizerArg
   get rust_arc_decrement_strong_count_RemoteDesktopPtr => wire
@@ -137,12 +130,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   FileTransfer
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFileTransfer(
-    dynamic raw,
-  );
-
-  @protected
-  HerdWatch
-  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
     dynamic raw,
   );
 
@@ -231,12 +218,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  HerdWatch
-  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    dynamic raw,
-  );
-
-  @protected
   RemoteDesktop
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRemoteDesktop(
     dynamic raw,
@@ -321,12 +302,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  HerdWatch
-  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    dynamic raw,
-  );
-
-  @protected
   RemoteDesktop
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRemoteDesktop(
     dynamic raw,
@@ -398,9 +373,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  RustStreamSink<HerdState> dco_decode_StreamSink_herd_state_Sse(dynamic raw);
-
-  @protected
   RustStreamSink<Uint8List> dco_decode_StreamSink_list_prim_u_8_strict_Sse(
     dynamic raw,
   );
@@ -418,12 +390,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String dco_decode_String(dynamic raw);
-
-  @protected
-  Agent dco_decode_agent(dynamic raw);
-
-  @protected
-  AgentStatus dco_decode_agent_status(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
@@ -454,9 +420,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DesktopStats dco_decode_box_autoadd_desktop_stats(dynamic raw);
-
-  @protected
-  HerdAsked dco_decode_box_autoadd_herd_asked(dynamic raw);
 
   @protected
   HostKeyInfo dco_decode_box_autoadd_host_key_info(dynamic raw);
@@ -567,45 +530,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
-  HerdAgent dco_decode_herd_agent(dynamic raw);
-
-  @protected
-  HerdAsked dco_decode_herd_asked(dynamic raw);
-
-  @protected
-  HerdChoice dco_decode_herd_choice(dynamic raw);
-
-  @protected
-  HerdKind dco_decode_herd_kind(dynamic raw);
-
-  @protected
-  HerdMade dco_decode_herd_made(dynamic raw);
-
-  @protected
-  HerdOutside dco_decode_herd_outside(dynamic raw);
-
-  @protected
-  HerdPane dco_decode_herd_pane(dynamic raw);
-
-  @protected
-  HerdPlace dco_decode_herd_place(dynamic raw);
-
-  @protected
-  HerdSession dco_decode_herd_session(dynamic raw);
-
-  @protected
-  HerdState dco_decode_herd_state(dynamic raw);
-
-  @protected
-  HerdTab dco_decode_herd_tab(dynamic raw);
-
-  @protected
-  HerdText dco_decode_herd_text(dynamic raw);
-
-  @protected
-  HerdWorkspace dco_decode_herd_workspace(dynamic raw);
-
-  @protected
   HostKeyInfo dco_decode_host_key_info(dynamic raw);
 
   @protected
@@ -633,9 +557,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
-  List<Agent> dco_decode_list_agent(dynamic raw);
-
-  @protected
   List<DeskBinding> dco_decode_list_desk_binding(dynamic raw);
 
   @protected
@@ -649,33 +570,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EnvVar> dco_decode_list_env_var(dynamic raw);
-
-  @protected
-  List<HerdAgent> dco_decode_list_herd_agent(dynamic raw);
-
-  @protected
-  List<HerdChoice> dco_decode_list_herd_choice(dynamic raw);
-
-  @protected
-  List<HerdKind> dco_decode_list_herd_kind(dynamic raw);
-
-  @protected
-  List<HerdOutside> dco_decode_list_herd_outside(dynamic raw);
-
-  @protected
-  List<HerdPane> dco_decode_list_herd_pane(dynamic raw);
-
-  @protected
-  List<HerdPlace> dco_decode_list_herd_place(dynamic raw);
-
-  @protected
-  List<HerdSession> dco_decode_list_herd_session(dynamic raw);
-
-  @protected
-  List<HerdTab> dco_decode_list_herd_tab(dynamic raw);
-
-  @protected
-  List<HerdWorkspace> dco_decode_list_herd_workspace(dynamic raw);
 
   @protected
   List<int> dco_decode_list_prim_u_32_loose(dynamic raw);
@@ -724,9 +618,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DeskWindow? dco_decode_opt_box_autoadd_desk_window(dynamic raw);
-
-  @protected
-  HerdAsked? dco_decode_opt_box_autoadd_herd_asked(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
@@ -876,12 +767,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  HerdWatch
-  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   RemoteDesktop
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRemoteDesktop(
     SseDeserializer deserializer,
@@ -962,12 +847,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   FileTransfer
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFileTransfer(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  HerdWatch
-  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
     SseDeserializer deserializer,
   );
 
@@ -1056,12 +935,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  HerdWatch
-  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   RemoteDesktop
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRemoteDesktop(
     SseDeserializer deserializer,
@@ -1137,11 +1010,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  RustStreamSink<HerdState> sse_decode_StreamSink_herd_state_Sse(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   RustStreamSink<Uint8List> sse_decode_StreamSink_list_prim_u_8_strict_Sse(
     SseDeserializer deserializer,
   );
@@ -1163,12 +1031,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
-
-  @protected
-  Agent sse_decode_agent(SseDeserializer deserializer);
-
-  @protected
-  AgentStatus sse_decode_agent_status(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -1207,9 +1069,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DesktopStats sse_decode_box_autoadd_desktop_stats(
     SseDeserializer deserializer,
   );
-
-  @protected
-  HerdAsked sse_decode_box_autoadd_herd_asked(SseDeserializer deserializer);
 
   @protected
   HostKeyInfo sse_decode_box_autoadd_host_key_info(
@@ -1330,45 +1189,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
-  HerdAgent sse_decode_herd_agent(SseDeserializer deserializer);
-
-  @protected
-  HerdAsked sse_decode_herd_asked(SseDeserializer deserializer);
-
-  @protected
-  HerdChoice sse_decode_herd_choice(SseDeserializer deserializer);
-
-  @protected
-  HerdKind sse_decode_herd_kind(SseDeserializer deserializer);
-
-  @protected
-  HerdMade sse_decode_herd_made(SseDeserializer deserializer);
-
-  @protected
-  HerdOutside sse_decode_herd_outside(SseDeserializer deserializer);
-
-  @protected
-  HerdPane sse_decode_herd_pane(SseDeserializer deserializer);
-
-  @protected
-  HerdPlace sse_decode_herd_place(SseDeserializer deserializer);
-
-  @protected
-  HerdSession sse_decode_herd_session(SseDeserializer deserializer);
-
-  @protected
-  HerdState sse_decode_herd_state(SseDeserializer deserializer);
-
-  @protected
-  HerdTab sse_decode_herd_tab(SseDeserializer deserializer);
-
-  @protected
-  HerdText sse_decode_herd_text(SseDeserializer deserializer);
-
-  @protected
-  HerdWorkspace sse_decode_herd_workspace(SseDeserializer deserializer);
-
-  @protected
   HostKeyInfo sse_decode_host_key_info(SseDeserializer deserializer);
 
   @protected
@@ -1396,9 +1216,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
-  List<Agent> sse_decode_list_agent(SseDeserializer deserializer);
-
-  @protected
   List<DeskBinding> sse_decode_list_desk_binding(SseDeserializer deserializer);
 
   @protected
@@ -1414,35 +1231,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EnvVar> sse_decode_list_env_var(SseDeserializer deserializer);
-
-  @protected
-  List<HerdAgent> sse_decode_list_herd_agent(SseDeserializer deserializer);
-
-  @protected
-  List<HerdChoice> sse_decode_list_herd_choice(SseDeserializer deserializer);
-
-  @protected
-  List<HerdKind> sse_decode_list_herd_kind(SseDeserializer deserializer);
-
-  @protected
-  List<HerdOutside> sse_decode_list_herd_outside(SseDeserializer deserializer);
-
-  @protected
-  List<HerdPane> sse_decode_list_herd_pane(SseDeserializer deserializer);
-
-  @protected
-  List<HerdPlace> sse_decode_list_herd_place(SseDeserializer deserializer);
-
-  @protected
-  List<HerdSession> sse_decode_list_herd_session(SseDeserializer deserializer);
-
-  @protected
-  List<HerdTab> sse_decode_list_herd_tab(SseDeserializer deserializer);
-
-  @protected
-  List<HerdWorkspace> sse_decode_list_herd_workspace(
-    SseDeserializer deserializer,
-  );
 
   @protected
   List<int> sse_decode_list_prim_u_32_loose(SseDeserializer deserializer);
@@ -1501,11 +1289,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DeskWindow? sse_decode_opt_box_autoadd_desk_window(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  HerdAsked? sse_decode_opt_box_autoadd_herd_asked(
     SseDeserializer deserializer,
   );
 
@@ -1667,13 +1450,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    HerdWatch self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRemoteDesktop(
     RemoteDesktop self,
     SseSerializer serializer,
@@ -1767,13 +1543,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFileTransfer(
     FileTransfer self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
-  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    HerdWatch self,
     SseSerializer serializer,
   );
 
@@ -1877,13 +1646,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
-  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    HerdWatch self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRemoteDesktop(
     RemoteDesktop self,
     SseSerializer serializer,
@@ -1971,12 +1733,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_StreamSink_herd_state_Sse(
-    RustStreamSink<HerdState> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_StreamSink_list_prim_u_8_strict_Sse(
     RustStreamSink<Uint8List> self,
     SseSerializer serializer,
@@ -2002,12 +1758,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_agent(Agent self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_agent_status(AgentStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -2060,12 +1810,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_desktop_stats(
     DesktopStats self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_herd_asked(
-    HerdAsked self,
     SseSerializer serializer,
   );
 
@@ -2214,45 +1958,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
-  void sse_encode_herd_agent(HerdAgent self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_asked(HerdAsked self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_choice(HerdChoice self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_kind(HerdKind self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_made(HerdMade self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_outside(HerdOutside self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_pane(HerdPane self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_place(HerdPlace self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_session(HerdSession self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_state(HerdState self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_tab(HerdTab self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_text(HerdText self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_herd_workspace(HerdWorkspace self, SseSerializer serializer);
-
-  @protected
   void sse_encode_host_key_info(HostKeyInfo self, SseSerializer serializer);
 
   @protected
@@ -2280,9 +1985,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_agent(List<Agent> self, SseSerializer serializer);
-
-  @protected
   void sse_encode_list_desk_binding(
     List<DeskBinding> self,
     SseSerializer serializer,
@@ -2305,51 +2007,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_env_var(List<EnvVar> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_herd_agent(
-    List<HerdAgent> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_herd_choice(
-    List<HerdChoice> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_herd_kind(List<HerdKind> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_herd_outside(
-    List<HerdOutside> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_herd_pane(List<HerdPane> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_herd_place(
-    List<HerdPlace> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_herd_session(
-    List<HerdSession> self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_list_herd_tab(List<HerdTab> self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_list_herd_workspace(
-    List<HerdWorkspace> self,
-    SseSerializer serializer,
-  );
 
   @protected
   void sse_encode_list_prim_u_32_loose(
@@ -2432,12 +2089,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_desk_window(
     DeskWindow? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_herd_asked(
-    HerdAsked? self,
     SseSerializer serializer,
   );
 
@@ -2665,22 +2316,6 @@ class RustLibWire implements BaseWire {
       );
 
   void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    int ptr,
-  ) => wasmModule
-      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-        ptr,
-      );
-
-  void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    int ptr,
-  ) => wasmModule
-      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-        ptr,
-      );
-
-  void
   rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerRemoteDesktop(
     int ptr,
   ) => wasmModule
@@ -2884,16 +2519,6 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external void
   rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerFileTransfer(
-    int ptr,
-  );
-
-  external void
-  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
-    int ptr,
-  );
-
-  external void
-  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerHerdWatch(
     int ptr,
   );
 

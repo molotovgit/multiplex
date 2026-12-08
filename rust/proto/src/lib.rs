@@ -14,10 +14,7 @@
 //! Nothing here does I/O or cryptography; both sides share only the shapes
 //! and the checks.
 
-pub mod agents;
-pub mod asked;
 pub mod desk;
-pub mod herd;
 pub mod hid;
 pub mod input;
 pub mod share;

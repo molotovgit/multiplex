@@ -4,13 +4,10 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
-import 'agents.dart';
 import 'desk.dart';
 import 'desk_types.dart';
 import 'desktop.dart';
 import 'desktop_types.dart';
-import 'herd.dart';
-import 'herd_types.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -28,9 +25,6 @@ import 'watch.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SshSession>>
 abstract class SshSession implements RustOpaqueInterface {
-  /// The agents running on the computer now. Empty without herdr.
-  Future<List<Agent>> agents();
-
   /// True when the server answers within `timeout_secs`.
   Future<bool> checkAlive({required int timeoutSecs});
 
@@ -58,118 +52,6 @@ abstract class SshSession implements RustOpaqueInterface {
   /// Runs one command and returns its output (each stream capped at
   /// `max_bytes`).
   Future<ExecOutput> exec({required String command, required int maxBytes});
-
-  /// Takes one of the choices an agent offers, if it still asks the
-  /// question the choice was shown for (`mark`). Otherwise nothing is
-  /// sent, and the error says why in words for the owner.
-  Future<void> herdAnswerChoice({
-    required String session,
-    required String pane,
-    required String mark,
-    required String choice,
-  });
-
-  /// Gives an agent that finished, or asks in its own words, this text
-  /// and Enter: only if it is not working again and no choice has come
-  /// up on its screen (`mark` is empty when none was shown).
-  Future<void> herdAnswerText({
-    required String session,
-    required String pane,
-    required String mark,
-    required String text,
-  });
-
-  /// Closes a pane, and whatever runs in it.
-  Future<void> herdClosePane({required String session, required String pane});
-
-  /// Closes a tab with all its panes.
-  Future<void> herdCloseTab({required String session, required String tab});
-
-  /// A new workspace in a folder, with an agent of this kind asked to
-  /// carry on its latest conversation there.
-  Future<HerdMade> herdContinue({
-    required String session,
-    required String folder,
-    required String kind,
-  });
-
-  /// The folders inside a folder of the computer, by name.
-  Future<List<HerdPlace>> herdFolders({required String inside});
-
-  /// Presses keys in a pane, by herdr's names for them: "esc", "enter",
-  /// "ctrl+c", "up", "2".
-  Future<void> herdKeys({
-    required String session,
-    required String pane,
-    required List<String> keys,
-  });
-
-  /// The kinds of agent that can be started on the computer, those that
-  /// are installed first; the others install themselves when first
-  /// started.
-  Future<List<HerdKind>> herdKinds();
-
-  /// A new tab in a workspace, with a terminal in it. With an empty
-  /// label herdr names it.
-  Future<HerdMade> herdNewTab({
-    required String session,
-    required String workspace,
-    required String label,
-  });
-
-  /// A new workspace in a folder of the computer, with a tab and a
-  /// terminal in it.
-  Future<HerdMade> herdNewWorkspace({
-    required String session,
-    required String folder,
-    required String label,
-  });
-
-  /// The agents that run outside any terminal the computer keeps.
-  Future<List<HerdOutside>> herdOutside();
-
-  /// Folders worth offering for a new workspace: those the user goes
-  /// to, those herdr's panes are in, and projects in the home folder.
-  Future<List<HerdPlace>> herdPlaces();
-
-  /// Gives a pane's agent this text and Enter, as one piece. In a plain
-  /// terminal it is typed, then Enter.
-  Future<void> herdPrompt({
-    required String session,
-    required String pane,
-    required String text,
-  });
-
-  /// A pane's recent output, as text, at most `lines` lines of it; and
-  /// what its agent asks, when it waits on a choice.
-  Future<HerdText> herdRead({
-    required String session,
-    required String pane,
-    required int lines,
-  });
-
-  /// Gives a workspace another name.
-  Future<void> herdRename({
-    required String session,
-    required String workspace,
-    required String label,
-  });
-
-  /// Starts an agent of this kind in a pane that sits at its prompt.
-  /// Returns once the agent is ready there, or says why it is not.
-  Future<void> herdStartAgent({
-    required String session,
-    required String pane,
-    required String kind,
-  });
-
-  /// The herd now.
-  Future<HerdState> herdState();
-
-  /// The herd now, and again whenever something in it changes, until
-  /// [`HerdWatch::stop`]. The computer is told by herdr itself, so a
-  /// change is here as fast as the connection carries it.
-  Future<HerdWatch> herdWatch();
 
   SessionInfo info();
 
