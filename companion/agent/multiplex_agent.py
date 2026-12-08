@@ -650,9 +650,14 @@ def git_env(cfg: dict) -> dict:
         env["GIT_SSH_COMMAND"] = (
             f"ssh -i {shlex.quote(key)} -o IdentitiesOnly=yes -o BatchMode=yes "
             f"-o StrictHostKeyChecking={checking} -o UserKnownHostsFile={shlex.quote(str(known))} "
-            "-o ConnectTimeout=15"
+            "-o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
         )
     return env
+
+
+# A first upload carries every session there is (hundreds of MB): a fetch or
+# push gets this long, while the keepalives above end a link that has died.
+TRANSFER_TIMEOUT = 30 * 60
 
 
 def git(cfg: dict, *args: str, check: bool = True, timeout: int = 60) -> subprocess.CompletedProcess:
@@ -819,7 +824,7 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
     result = {"pulled": 0, "pushed": 0, "applied": 0, "deleted": 0, "conflict": False}
     remote = bool(cfg.get("remote"))
     if remote and remote_has_main(cfg):
-        git(cfg, "fetch", "-q", "origin", "main", timeout=90)
+        git(cfg, "fetch", "-q", "origin", "main", timeout=TRANSFER_TIMEOUT)
         if not has_commits(cfg):
             git(cfg, "reset", "-q", "--hard", "origin/main")
     work = repo_dir()
@@ -884,7 +889,7 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
         ahead = git(cfg, "rev-list", "--count", "origin/main..HEAD", check=False)
         needs = ahead.returncode != 0 or ahead.stdout.strip() != "0"
         if needs:
-            proc = git(cfg, "push", "-q", "origin", "HEAD:main", check=False, timeout=90)
+            proc = git(cfg, "push", "-q", "origin", "HEAD:main", check=False, timeout=TRANSFER_TIMEOUT)
             if proc.returncode != 0:
                 raise SyncError("push rejected: " + (proc.stderr.strip() or "unknown"))
     return result

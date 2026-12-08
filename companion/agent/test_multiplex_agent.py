@@ -623,6 +623,12 @@ class HostKeyTest(unittest.TestCase):
         lines = (agent.config_path().parent / "known_hosts").read_text().splitlines()
         self.assertEqual(lines, [f"github.com {k}" for k in agent.GITHUB_HOST_KEYS])
 
+    def test_a_dead_link_ends_but_a_long_upload_does_not(self):
+        ssh = agent.git_env({"remote": "git@github.com:me/memory.git", "key": "/k"})["GIT_SSH_COMMAND"]
+        self.assertIn("ServerAliveInterval=15", ssh)
+        self.assertIn("ServerAliveCountMax=4", ssh)
+        self.assertGreaterEqual(agent.TRANSFER_TIMEOUT, 15 * 60)
+
     def test_a_server_is_trusted_on_first_contact(self):
         ssh = agent.git_env({"remote": "me@vps.example:~/multiplex-memory.git", "key": "/k"})["GIT_SSH_COMMAND"]
         self.assertIn("StrictHostKeyChecking=accept-new", ssh)
