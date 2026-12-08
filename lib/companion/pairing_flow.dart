@@ -1,10 +1,13 @@
 import 'package:flutter/services.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
 
 import '../data/models.dart';
 import '../data/vault_store.dart';
+import '../sessions/computer_pairing.dart';
 import '../sessions/connect_flow.dart';
 import '../src/rust/api/keys.dart' show KeyKind;
 import '../src/rust/api/ssh.dart';
+import '../src/rust/api/pairing.dart';
 import '../src/rust/api/ssh_types.dart';
 import '../ui/keys/key_tools.dart';
 import 'pairing_code.dart';
@@ -23,6 +26,10 @@ class PairingFailure implements Exception {
 /// logs in with the code's one-time key, trusting only the host key in the
 /// code (so no "trust this server?" question, and nobody can sit in
 /// between), hands over this phone's own public key, and saves the computer.
+///
+/// A code from `multiplex pair` (the full program, which pair.sh hands over
+/// to where it is installed) goes to [ComputerPairing] instead, and the
+/// computer is saved with its remote features.
 class PairingFlow {
   PairingFlow(
     this._store, {
@@ -30,7 +37,9 @@ class PairingFlow {
     KeyTools keys = const NativeKeyTools(),
     MethodChannel channel = const MethodChannel('multiplex/pair'),
     DateTime Function()? clock,
+    ComputerPairing? computer,
   })  : _connector = connector ?? ((options) => SshSession.connect(options: options)),
+        _computer = computer ?? ComputerPairing(_store, channel: channel),
         // ignore: prefer_initializing_formals
         _keys = keys,
         // ignore: prefer_initializing_formals
@@ -42,11 +51,12 @@ class PairingFlow {
   final KeyTools _keys;
   final MethodChannel _channel;
   final DateTime Function() _clock;
+  final ComputerPairing _computer;
 
   /// The key that is this phone's identity on paired computers. Its own
   /// key, never shared (the memory sync key is copied to every computer,
   /// so it must not log in anywhere).
-  static const phoneKeyName = 'This phone';
+  static const phoneKeyName = ComputerPairing.phoneKeyName;
 
   /// Opens Google's code scanner (no camera permission needed). Null when
   /// the user closed it. Throws [PlatformException] or
@@ -54,7 +64,33 @@ class PairingFlow {
   Future<String?> scan() => _channel.invokeMethod<String>('scan');
 
   /// Reads a code without pairing yet. Throws [PairingCodeError].
-  PairingCode read(String text) => PairingCode.decode(text, now: _clock());
+  PairingCode read(String text) {
+    if (!PairingCode.isProgramCode(text)) return PairingCode.decode(text, now: _clock());
+    final PairingInfo info;
+    try {
+      info = _computer.read(text);
+    } catch (e) {
+      throw PairingCodeError(PairingCodeProblem.invalid, _sentence(e));
+    }
+    return PairingCode.program(
+      text: text.trim(),
+      name: info.name,
+      user: info.user,
+      // Never empty: a code without a home-network address has a Tailscale name.
+      addresses: [...info.addresses, ?info.tailscale],
+      port: info.port,
+      hostKey: info.hostKey,
+      expires: _clock().add(Duration(seconds: info.secondsLeft)),
+      tailscale: info.tailscale,
+    );
+  }
+
+  /// The core's own words, without the exception's wrapping.
+  static String _sentence(Object error) {
+    final text = error is AnyhowException ? error.message : '$error';
+    final sentence = text.split('\n').first.trim();
+    return sentence.isEmpty ? 'Pairing failed.' : '${sentence[0].toUpperCase()}${sentence.substring(1)}${sentence.endsWith('.') ? '' : '.'}';
+  }
 
   StoredKey? get _phoneKey => _store.keys.where((k) => k.name == phoneKeyName && !k.encrypted).firstOrNull;
 
@@ -79,6 +115,14 @@ class PairingFlow {
   /// Pairs and saves. Returns the saved computer. [onTrying] is told each
   /// address as it is tried. Throws [PairingFailure] or [PairingCodeError].
   Future<Host> pair(PairingCode code, {void Function(String address)? onTrying}) async {
+    if (code.fromProgram) {
+      onTrying?.call(code.addresses.first);
+      try {
+        return await _computer.pair(code.text!);
+      } catch (e) {
+        throw PairingFailure(_sentence(e));
+      }
+    }
     if (_clock().isAfter(code.expires)) throw const PairingFailure('The pairing code has expired. Run pair.sh again on the computer.');
     final key = await _ensurePhoneKey();
     final parts = key.publicOpenssh.trim().split(RegExp(r'\s+'));

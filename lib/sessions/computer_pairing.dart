@@ -7,15 +7,16 @@ import '../src/rust/api/pairing.dart';
 import '../src/rust/api/ssh_types.dart';
 import 'tailscale_node.dart';
 
-/// Pairs the phone with a computer from the QR code `multiplex pair` shows
-/// there, and saves what the pairing gives: the phone's own key, the
-/// computer's host key (so the first connection already trusts it) and the
-/// computer itself, with its home-network address and its Tailscale name.
+/// Pairs the phone with a computer from the code `multiplex pair` shows
+/// there (the full Multiplex program), and saves what the pairing gives:
+/// the phone's own key, the computer's host key (so the first connection
+/// already trusts it) and the computer itself, with its home-network
+/// address, its Tailscale name and its network card for Wake-on-LAN.
 ///
-/// The exchange is in the Rust core; this class gathers what it needs and
-/// stores the result.
-class PairingFlow {
-  PairingFlow(this._store, {MethodChannel channel = const MethodChannel('multiplex/pair')})
+/// The exchange is in the Rust core; the companion's PairingFlow decides
+/// when a code is one of these and comes here.
+class ComputerPairing {
+  ComputerPairing(this._store, {MethodChannel channel = const MethodChannel('multiplex/pair')})
     // ignore: prefer_initializing_formals
     : _channel = channel;
 
@@ -24,9 +25,6 @@ class PairingFlow {
 
   /// The name of the key that is this phone's identity on paired computers.
   static const phoneKeyName = 'This phone';
-
-  /// Opens the camera scanner. Null when the user closed it.
-  Future<String?> scan() => _channel.invokeMethod<String>('scan');
 
   /// Reads a code without pairing yet; throws with a sentence for the user.
   PairingInfo read(String code) => pairingRead(code: code);
@@ -79,7 +77,10 @@ class PairingFlow {
     }
 
     final home = info.addresses.firstOrNull;
-    final known = _store.hosts.where((h) => h.computer && h.label == info.name).firstOrNull;
+    // The same computer paired before, by this program or by pair.sh.
+    final known = _store.hosts
+        .where((h) => h.label == info.name && (h.computer || (h.username == info.user && info.addresses.contains(h.address))))
+        .firstOrNull;
     final host = (known ?? Host(id: VaultStore.newId(), label: info.name, address: '')).copyWith(
       // Without a home-network address the computer is reached over Tailscale only.
       address: home ?? info.tailscale!,

@@ -56,7 +56,7 @@ mkdir -p "$root/desktop/home/.claude" && echo "# Memory from the desktop" > "$ro
 # the app pairs with it (the test types the code, an emulator has no camera).
 d=$root/desktop
 HOME=$d/home MULTIPLEX_AUTHORIZED_KEYS=$d/home/.ssh/authorized_keys MULTIPLEX_HOST_KEY=$d/hostkey.pub \
-  MULTIPLEX_PAIR_FINISH=$d/home/.local/share/multiplex/pair-finish MULTIPLEX_PAIR_SECONDS=1200 \
+  MULTIPLEX_PAIR_FINISH=$d/home/.local/share/multiplex/pair-finish MULTIPLEX_PAIR_SECONDS=1200 MULTIPLEX_PAIR_PLAIN=1 \
   MULTIPLEX_PAIR_ADDRESSES=$address MULTIPLEX_SSH_PORT=$((base + 1)) sh companion/pair.sh > "$root/pair.out" 2>&1 &
 pids+=($!)
 for _ in $(seq 50); do grep -q '^MPX1\.' "$root/pair.out" && break; sleep 0.2; done

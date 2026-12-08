@@ -14,7 +14,7 @@ import 'host_connector.dart';
 import 'host_editor_screen.dart';
 import 'host_tile.dart';
 import '../computers/computer_card.dart';
-import '../pair/pair_screen.dart';
+import '../companion/pair_screen.dart';
 import 'quick_connect.dart';
 
 /// The saved servers: search, recent ones first, then by group. Tap a host
@@ -55,7 +55,7 @@ class _HostsScreenState extends State<HostsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Home'),
-        actions: [IconButton(tooltip: 'Pair a computer', icon: const Icon(Icons.qr_code_scanner), onPressed: () => PairScreen.open(context))],
+        actions: [IconButton(tooltip: 'Pair a computer', icon: const Icon(Icons.qr_code_scanner), onPressed: () => PairScreen.openThenCompanion(context))],
       ),
       floatingActionButton: FloatingActionButton.extended(onPressed: () => _openEditor(), icon: const Icon(Icons.add), label: const Text('New host')),
       body: ListenableBuilder(
@@ -64,7 +64,7 @@ class _HostsScreenState extends State<HostsScreen> {
           final hosts = store.hosts;
           if (hosts.isEmpty && _query.isEmpty) {
             return _FirstRun(
-              onPair: () => PairScreen.open(context),
+              onPair: () => PairScreen.openThenCompanion(context),
               onAdd: () => _openEditor(),
               searchField: _SearchField(controller: _search, onChanged: _onQuery),
             );

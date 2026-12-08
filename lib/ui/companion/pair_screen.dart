@@ -10,9 +10,10 @@ import '../common/widgets.dart';
 import '../settings/settings_widgets.dart';
 import 'companion_screen.dart';
 
-/// Pair a computer: scan the QR code that `companion/pair.sh` shows on it
-/// (or paste its text). Nothing else is typed: the code carries the
-/// addresses, the user, the computer's host key and a one-time key.
+/// Pair a computer: scan the QR code that `multiplex pair` (the full
+/// program) or `companion/pair.sh` shows on it, or paste its text. Nothing
+/// else is typed: the code carries the addresses, the user, the computer's
+/// host key and a one-time key.
 ///
 /// Pops with the saved [Host] once paired, so the caller can go straight on
 /// to the companion ([openThenCompanion]).
@@ -148,6 +149,12 @@ class _Ready extends StatelessWidget {
         Text('On the computer, open a terminal and run', style: theme.bodyMedium?.copyWith(color: colors.muted), textAlign: TextAlign.center),
         const SizedBox(height: 6),
         const Center(child: MonoText(PairScreen.computerCommand, selectable: true)),
+        const SizedBox(height: 6),
+        Text(
+          'With the Multiplex package installed there, "multiplex pair" does the same and also brings the remote desktop, files and the rest.',
+          style: theme.bodySmall?.copyWith(color: colors.muted),
+          textAlign: TextAlign.center,
+        ),
         const SizedBox(height: 6),
         Text(
           'It shows a QR code that works once, for five minutes. No address, password or key to type.',

@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge.dart' show AnyhowException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:multiplex/app/app_scope.dart';
 import 'package:multiplex/app/theme.dart';
@@ -8,8 +11,10 @@ import 'package:multiplex/companion/pairing_flow.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
+import 'package:multiplex/sessions/computer_pairing.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/keys.dart';
+import 'package:multiplex/src/rust/api/pairing.dart';
 import 'package:multiplex/src/rust/api/ssh.dart';
 import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/ui/companion/pair_screen.dart';
@@ -79,10 +84,41 @@ class _Network {
   }
 }
 
+/// The full program's pairing, without a computer.
+class _Program extends ComputerPairing {
+  _Program(super.store, {this.problem});
+
+  final String? problem;
+  final paired = <String>[];
+
+  @override
+  PairingInfo read(String code) {
+    if (problem != null) throw AnyhowException(problem!);
+    return const PairingInfo(
+      name: 'omarchy',
+      user: 'me',
+      port: 22,
+      addresses: [],
+      tailscale: 'omarchy',
+      hostKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBEJ7ZXRe2T4TQzQbrr0vFYbJqgcRfzdS+gyYbNe/x3B',
+      secondsLeft: 120,
+    );
+  }
+
+  @override
+  Future<Host> pair(String code) async {
+    paired.add(code);
+    return const Host(id: 'omarchy', label: 'omarchy', address: 'omarchy', computer: true);
+  }
+}
+
+/// A code the way `multiplex pair` writes one: the same prefix, one-letter fields.
+final _programCode = 'MPX1.${base64Url.encode(utf8.encode(jsonEncode({'v': 1, 'id': 'ab12', 'n': 'omarchy', 'u': 'me', 'p': 22, 'h': 'x', 'k': 'y', 'x': 1}))).replaceAll('=', '')}';
+
 ExecOutput _out(String stdout, [String stderr = '']) => ExecOutput(stdout: stdout, stderr: stderr, exitCode: stdout.isEmpty ? 1 : 0, truncated: false);
 
 class _Flow extends PairingFlow {
-  _Flow(super.store, _Network network, {this.scanned, this.scanError, _Keys? keys})
+  _Flow(super.store, _Network network, {this.scanned, this.scanError, _Keys? keys, super.computer})
       : super(connector: network.connect, keys: keys ?? _Keys(), clock: () => _now);
 
   final String? scanned;
@@ -173,6 +209,35 @@ void main() {
       );
       expect(session.closed, isTrue);
       expect(store.hosts, isEmpty);
+    });
+
+    test('a code from multiplex pair goes to the full pairing, and logs in with nothing itself', () async {
+      expect(PairingCode.isProgramCode(_programCode), isTrue);
+      expect(PairingCode.isProgramCode(code), isFalse);
+      final program = _Program(store);
+      final network = _Network({});
+      final flow = _Flow(store, network, computer: program);
+      final read = flow.read(_programCode);
+      expect(read.fromProgram, isTrue);
+      expect(read.name, 'omarchy');
+      // Reached over Tailscale only: its name stands in for an address.
+      expect(read.addresses, ['omarchy']);
+      expect(read.expires, _now.add(const Duration(seconds: 120)));
+
+      final tried = <String>[];
+      final host = await flow.pair(read, onTrying: tried.add);
+      expect(host.computer, isTrue);
+      expect(program.paired, [_programCode]);
+      expect(tried, ['omarchy']);
+      expect(network.tried, isEmpty);
+    });
+
+    test("the full pairing's refusal reads as a sentence", () {
+      final flow = _Flow(store, _Network({}), computer: _Program(store, problem: 'the pairing code has expired; show a new one on the computer'));
+      expect(
+        () => flow.read(_programCode),
+        throwsA(isA<PairingCodeError>().having((e) => e.message, 'm', 'The pairing code has expired; show a new one on the computer.')),
+      );
     });
 
     test('nothing reachable', () async {

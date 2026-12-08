@@ -97,6 +97,7 @@ class PairTest(unittest.TestCase):
             MULTIPLEX_PAIR_SECONDS=str(seconds),
             MULTIPLEX_PAIR_ADDRESSES="127.0.0.1",
             MULTIPLEX_SSH_PORT=str(self.port),
+            MULTIPLEX_PAIR_PLAIN="1",
             TMPDIR=f"{self.root}/tmp",
         )
         return env
@@ -271,6 +272,20 @@ class PairTest(unittest.TestCase):
         self.finish_pair()
         self.assertEqual(self.onetime_lines(), [])
         self.assertEqual(os.listdir(f"{self.root}/tmp"), [])
+
+    def test_the_full_program_pairs_where_it_is_installed(self):
+        bin_dir = f"{self.root}/bin"
+        os.makedirs(bin_dir)
+        with open(f"{bin_dir}/multiplex", "w") as f:
+            f.write('#!/bin/sh\necho "full program: $*"\n')
+        os.chmod(f"{bin_dir}/multiplex", 0o755)
+        env = self.env()
+        env.pop("MULTIPLEX_PAIR_PLAIN")
+        env["PATH"] = f"{bin_dir}:{env['PATH']}"
+        out = subprocess.run(["sh", PAIR], env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(out.stdout.strip(), "full program: pair")
+        with open(self.ak) as f:
+            self.assertNotIn("multiplex-pair-", f.read())
 
     def test_finisher_alone_refuses_a_spent_or_unknown_id(self):
         code = self.start_pair()

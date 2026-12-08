@@ -29,6 +29,11 @@ class PairingCodeError implements Exception {
 /// The phone logs in with [privateKey] (which may only run the pairing
 /// finisher, for five minutes), trusting nothing but [hostKey], and sends
 /// its own public key.
+///
+/// `multiplex pair` (the full Multiplex program) shows a code with the same
+/// prefix and shorter field names ([isProgramCode]); the Rust core reads and
+/// pairs those, and [PairingCode.program] holds what it read, with the code
+/// itself in [text].
 class PairingCode {
   const PairingCode({
     required this.id,
@@ -39,7 +44,45 @@ class PairingCode {
     required this.hostKey,
     required this.privateKey,
     required this.expires,
-  });
+  }) : text = null,
+       tailscale = null;
+
+  /// A code from `multiplex pair`, as the Rust core read it.
+  const PairingCode.program({
+    required String this.text,
+    required this.name,
+    required this.user,
+    required this.addresses,
+    required this.port,
+    required this.hostKey,
+    required this.expires,
+    this.tailscale,
+  }) : id = '',
+       privateKey = '';
+
+  /// The code as scanned, for a code from `multiplex pair`; null for one
+  /// from pair.sh.
+  final String? text;
+
+  /// The computer's name on the tailnet (codes from `multiplex pair`).
+  final String? tailscale;
+
+  /// Whether this code is from `multiplex pair`, which pairs the computer
+  /// with its remote desktop and the rest.
+  bool get fromProgram => text != null;
+
+  /// Whether [text] is a code from `multiplex pair` rather than pair.sh:
+  /// both start with [prefix]; the program's fields are one letter long.
+  static bool isProgramCode(String text) {
+    final trimmed = text.trim();
+    if (!trimmed.startsWith(prefix)) return false;
+    try {
+      final json = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(trimmed.substring(prefix.length)))));
+      return json is Map && json.containsKey('n') && json.containsKey('k') && !json.containsKey('name');
+    } on FormatException {
+      return false;
+    }
+  }
 
   static const prefix = 'MPX1.';
   static const version = 1;

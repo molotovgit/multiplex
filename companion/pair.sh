@@ -18,11 +18,21 @@
 #    removes the one-time key. Used or not, the one-time key is removed when
 #    this script ends.
 #
+# Where the full Multiplex program is installed (`multiplex`, from
+# dist/arch), it pairs instead: its code also carries the Tailscale name and
+# the network card for Wake-on-LAN, and the phone it pairs shows in
+# `multiplex devices`. The app reads both kinds of code.
+#
 # Overrides (for tests): MULTIPLEX_AUTHORIZED_KEYS, MULTIPLEX_HOST_KEY,
 # MULTIPLEX_PAIR_FINISH (where the finisher is installed), MULTIPLEX_PAIR_SECONDS,
-# MULTIPLEX_PAIR_ADDRESSES (space separated), MULTIPLEX_SSH_PORT.
+# MULTIPLEX_PAIR_ADDRESSES (space separated), MULTIPLEX_SSH_PORT;
+# MULTIPLEX_PAIR_PLAIN=1 pairs here even where `multiplex` is installed.
 set -eu
 umask 077
+
+if [ "${MULTIPLEX_PAIR_PLAIN:-}" != 1 ] && command -v multiplex >/dev/null 2>&1; then
+  exec multiplex pair
+fi
 
 AK=${MULTIPLEX_AUTHORIZED_KEYS:-$HOME/.ssh/authorized_keys}
 HOST_KEY=${MULTIPLEX_HOST_KEY:-/etc/ssh/ssh_host_ed25519_key.pub}
