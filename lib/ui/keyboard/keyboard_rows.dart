@@ -5,6 +5,7 @@ import 'key_cap.dart';
 import 'key_face.dart';
 import 'key_spec.dart';
 import 'keyboard_engine.dart';
+import 'keyboard_settings.dart';
 import 'keyboard_style.dart';
 
 /// A row of keys sharing the width by their units. Rows shorter than ten
@@ -88,12 +89,22 @@ class KeyRow extends StatelessWidget {
   }
 }
 
-/// Tells the key rows below to part in two halves (landscape).
+/// Tells the key rows below to part in two halves.
 class KeyboardSplit extends InheritedWidget {
   const KeyboardSplit({super.key, required this.gap, required super.child});
 
   /// The space between the halves, in key units; 0 = not split.
   final double gap;
+
+  /// The keys part for the thumbs: sideways on a phone, or always when
+  /// asked for. The wider the screen, the wider the gap (in key units);
+  /// upright, a narrow gap keeps the keys wide enough to hit.
+  static double gapFor(KeyboardSplitMode mode, Size size) {
+    final sideways = size.width > size.height && size.width >= 560;
+    if (sideways && mode != KeyboardSplitMode.off) return size.width >= 900 ? 4 : 3;
+    if (mode == KeyboardSplitMode.always) return 1.5;
+    return 0;
+  }
 
   static double gapOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<KeyboardSplit>()?.gap ?? 0;
 

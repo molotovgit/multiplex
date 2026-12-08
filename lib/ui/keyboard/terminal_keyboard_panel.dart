@@ -114,14 +114,6 @@ class _TerminalKeyboardPanelState extends State<TerminalKeyboardPanel> {
     super.dispose();
   }
 
-  /// Sideways on a phone the keys part for the thumbs: the wider the
-  /// screen, the wider the gap (in key units).
-  static double _splitGap(BuildContext context, KeyboardSettings settings) {
-    final size = MediaQuery.sizeOf(context);
-    if (!settings.splitInLandscape || size.width <= size.height || size.width < 560) return 0;
-    return size.width >= 900 ? 4 : 3;
-  }
-
   @override
   Widget build(BuildContext context) {
     final store = AppScope.watch(context);
@@ -175,7 +167,7 @@ class _TerminalKeyboardPanelState extends State<TerminalKeyboardPanel> {
                         ),
                       TerminalTopRow(keyBarIds: keyBar, engine: _engine, look: look),
                       KeyboardSplit(
-                        gap: _splitGap(context, settings),
+                        gap: KeyboardSplit.gapFor(settings.split, MediaQuery.sizeOf(context)),
                         child: _PageKeys(
                           // A new key per page and layout: key states never carry over.
                           key: ValueKey((_engine.page, settings.layout)),

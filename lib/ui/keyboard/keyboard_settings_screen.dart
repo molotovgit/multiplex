@@ -107,11 +107,13 @@ class KeyboardOptionsList extends StatelessWidget {
           value: settings.showRecentCommands,
           onChanged: (on) => _save(context, settings.copyWith(showRecentCommands: on)),
         ),
-        SwitchListTile(
-          title: const Text('Split keyboard in landscape'),
-          subtitle: const Text('With the phone turned sideways, the keys part in two halves, one for each thumb'),
-          value: settings.splitInLandscape,
-          onChanged: (on) => _save(context, settings.copyWith(splitInLandscape: on)),
+        _SegmentSetting<KeyboardSplitMode>(
+          label: 'Split keyboard',
+          help: 'The keys part in two halves, one for each thumb: never, with the phone turned sideways, or always',
+          value: settings.split,
+          options: KeyboardSplitMode.values,
+          nameOf: (o) => o.label,
+          onChanged: (o) => _save(context, settings.copyWith(split: o)),
         ),
         SwitchListTile(
           title: const Text('Swipe up for symbols'),
@@ -151,9 +153,10 @@ class KeyboardOptionsList extends StatelessWidget {
 
 /// A label with a segmented choice under it.
 class _SegmentSetting<T> extends StatelessWidget {
-  const _SegmentSetting({required this.label, required this.value, required this.options, required this.nameOf, required this.onChanged});
+  const _SegmentSetting({required this.label, this.help, required this.value, required this.options, required this.nameOf, required this.onChanged});
 
   final String label;
+  final String? help;
   final T value;
   final List<T> options;
   final String Function(T) nameOf;
@@ -166,6 +169,7 @@ class _SegmentSetting<T> extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(label, style: Theme.of(context).textTheme.bodyLarge),
+            if (help case final help?) HelpText(help),
             const SizedBox(height: 8),
             SegmentedButton<T>(
               segments: [for (final o in options) ButtonSegment(value: o, label: Text(nameOf(o)))],

@@ -13,6 +13,17 @@ enum KeyboardLayoutKind {
   final String description;
 }
 
+/// When the keys part in two halves, one for each thumb.
+enum KeyboardSplitMode {
+  off('Off'),
+  landscape('Sideways'),
+  always('Always');
+
+  const KeyboardSplitMode(this.label);
+
+  final String label;
+}
+
 /// How tall the keys are.
 enum KeyHeightOption {
   compact('Compact'),
@@ -50,7 +61,7 @@ class KeyboardSettings {
     this.haptics = true,
     this.sound = false,
     this.showRecentCommands = true,
-    this.splitInLandscape = true,
+    this.split = KeyboardSplitMode.landscape,
   });
 
   /// True: the built-in keyboard replaces the phone's keyboard in terminals.
@@ -74,9 +85,9 @@ class KeyboardSettings {
   /// A row of recent commands for this host above the keys.
   final bool showRecentCommands;
 
-  /// With the phone turned sideways, the keys part in two halves, one for
-  /// each thumb, as phone keyboards do.
-  final bool splitInLandscape;
+  /// When the keys part in two halves, one for each thumb, as phone
+  /// keyboards do: never, with the phone turned sideways, or always.
+  final KeyboardSplitMode split;
 
   /// Reads the saved keyboard settings.
   static KeyboardSettings of(VaultStore store) => KeyboardSettings.fromJson(store.settings.keyboard);
@@ -96,7 +107,7 @@ class KeyboardSettings {
     bool? haptics,
     bool? sound,
     bool? showRecentCommands,
-    bool? splitInLandscape,
+    KeyboardSplitMode? split,
   }) => KeyboardSettings(
     enabled: enabled ?? this.enabled,
     layout: layout ?? this.layout,
@@ -109,7 +120,7 @@ class KeyboardSettings {
     haptics: haptics ?? this.haptics,
     sound: sound ?? this.sound,
     showRecentCommands: showRecentCommands ?? this.showRecentCommands,
-    splitInLandscape: splitInLandscape ?? this.splitInLandscape,
+    split: split ?? this.split,
   );
 
   Map<String, dynamic> toJson() => {
@@ -124,7 +135,7 @@ class KeyboardSettings {
     'haptics': haptics,
     'sound': sound,
     'showRecentCommands': showRecentCommands,
-    'splitInLandscape': splitInLandscape,
+    'split': split.name,
   };
 
   /// Unknown or missing values fall back to the defaults, so a backup
@@ -143,7 +154,10 @@ class KeyboardSettings {
       haptics: Json.boolean(j, 'haptics', d.haptics),
       sound: Json.boolean(j, 'sound', d.sound),
       showRecentCommands: Json.boolean(j, 'showRecentCommands', d.showRecentCommands),
-      splitInLandscape: Json.boolean(j, 'splitInLandscape', d.splitInLandscape),
+      // Older versions had only a landscape on/off switch.
+      split:
+          KeyboardSplitMode.values.asNameMap()[j['split']] ??
+          (j['splitInLandscape'] == false ? KeyboardSplitMode.off : d.split),
     );
   }
 
@@ -161,7 +175,7 @@ class KeyboardSettings {
       other.haptics == haptics &&
       other.sound == sound &&
       other.showRecentCommands == showRecentCommands &&
-      other.splitInLandscape == splitInLandscape;
+      other.split == split;
 
   @override
   int get hashCode => Object.hash(
@@ -176,6 +190,6 @@ class KeyboardSettings {
     haptics,
     sound,
     showRecentCommands,
-    splitInLandscape,
+    split,
   );
 }

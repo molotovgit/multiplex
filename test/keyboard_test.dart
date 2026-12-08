@@ -365,10 +365,26 @@ void main() {
         keyPreview: false,
         haptics: false,
         sound: true,
+        split: KeyboardSplitMode.always,
       );
       expect(KeyboardSettings.fromJson(custom.toJson()), custom);
       expect(KeyboardSettings.fromJson(const {}), const KeyboardSettings());
       expect(KeyboardSettings.fromJson(const {'layout': 'dvorak', 'haptics': 'yes'}), const KeyboardSettings());
+    });
+
+    test('the old landscape split switch still loads', () {
+      expect(KeyboardSettings.fromJson(const {'splitInLandscape': false}).split, KeyboardSplitMode.off);
+      expect(KeyboardSettings.fromJson(const {'splitInLandscape': true}).split, KeyboardSplitMode.landscape);
+      expect(KeyboardSettings.fromJson(const {'split': 'always', 'splitInLandscape': false}).split, KeyboardSplitMode.always);
+    });
+
+    test('the keys part sideways, or upright when always split', () {
+      const upright = Size(400, 800), sideways = Size(800, 380), wide = Size(1000, 500);
+      expect(KeyboardSplit.gapFor(KeyboardSplitMode.landscape, upright), 0);
+      expect(KeyboardSplit.gapFor(KeyboardSplitMode.always, upright), 1.5);
+      expect(KeyboardSplit.gapFor(KeyboardSplitMode.off, sideways), 0);
+      expect(KeyboardSplit.gapFor(KeyboardSplitMode.landscape, sideways), 3);
+      expect(KeyboardSplit.gapFor(KeyboardSplitMode.always, wide), 4);
     });
 
     test('saved settings are read back from the store', () async {
@@ -495,6 +511,24 @@ void main() {
       const KeyboardSettings(layout: KeyboardLayoutKind.azerty).saveTo(store);
       await tester.pumpAndSettle();
       expect(tester.getCenter(find.text('a')).dy, lessThan(tester.getCenter(find.text('q')).dy));
+      await KeyboardFixture.finish(tester, sessions);
+    });
+  });
+
+  group('split', () {
+    testWidgets('always split parts the keys upright, one half for each thumb', (tester) async {
+      final sink = RecordingSink();
+      final (store, sessions) = await KeyboardFixture.pump(tester, () => KeyboardFixture.panel(sink));
+      double gapBetween(String a, String b) => tester.getTopLeft(find.text(b)).dx - tester.getTopRight(find.text(a)).dx;
+      final evenly = gapBetween('g', 'h');
+      expect(gapBetween('f', 'g'), moreOrLessEquals(evenly, epsilon: 1));
+      const KeyboardSettings(split: KeyboardSplitMode.always).saveTo(store);
+      await tester.pumpAndSettle();
+      // g ends the left half and h starts the right one.
+      expect(gapBetween('g', 'h'), greaterThan(gapBetween('f', 'g') + 30));
+      await tester.tap(find.text('h'));
+      await tester.pump();
+      expect(sink.whats, ['text:h']);
       await KeyboardFixture.finish(tester, sessions);
     });
   });
