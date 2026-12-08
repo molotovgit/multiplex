@@ -42,7 +42,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM no
 StrictModes no
-SetEnv HOME=$m/home
+SetEnv HOME=$m/home MULTIPLEX_SUDO=false MULTIPLEX_PAM_FILE=$m/pam-sudo MULTIPLEX_PAM_CHECK=$m/phone-ready
 Subsystem sftp internal-sftp -d $m/home
 EOF
   /usr/bin/sshd -D -f "$m/sshd_config" -E "$m/log" &

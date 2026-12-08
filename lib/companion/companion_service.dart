@@ -229,6 +229,17 @@ class CompanionService extends ChangeNotifier {
       hasKey: key != null,
       root: settings.rootPasswords.containsKey(session.host.id),
     );
+    // With root on, sudo should ask the phone at once rather than wait for
+    // the computer's fingerprint reader first. Done once; later setups see
+    // the rule in place.
+    final password = rootPassword(session.host.id);
+    if (password != null && result['root_pam'] == false) {
+      try {
+        await agent.enableRootRule(password);
+      } catch (_) {
+        // sudo then works as before; the next setup tries again.
+      }
+    }
     _store.updateCompanion(settings.withMachine(session.host.id));
     return result;
   }

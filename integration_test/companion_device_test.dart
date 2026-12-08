@@ -165,7 +165,7 @@ void main() {
     await until(tester, find.textContaining('Root password for'));
     await tester.enterText(find.byType(TextField).last, _rootPassword);
     await tester.tap(find.text('Save'));
-    await until(tester, find.text('On: sudo asks this phone'), seconds: 90);
+    await until(tester, find.text('On: sudo asks this phone while it is connected'), seconds: 90);
     expect(store.companion.rootPasswords, contains(deskId));
 
     // The phone keeps polling the desktop, so the desktop sees it watching.

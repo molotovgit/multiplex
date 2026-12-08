@@ -464,6 +464,83 @@ class RelayTest(Base):
             proc.wait(timeout=10)
             self.assertEqual(list(agent.inbox_dir().glob("*.json")), [])
 
+    OMARCHY_SUDO = (
+        "auth      [success=1 default=ignore] pam_exec.so quiet /usr/bin/omarchy-hw-laptop-closed\n"
+        "auth      sufficient pam_fprintd.so\n"
+        "#%PAM-1.0\n"
+        "auth\t\tinclude\t\tsystem-auth\n"
+        "account\t\tinclude\t\tsystem-auth\n"
+    )
+
+    def pam_env(self):
+        pam = self.root / "pam.d-sudo"
+        pam.write_text(self.OMARCHY_SUDO)
+        check = self.root / "lib" / "phone-ready"
+        return pam, check, mock.patch.dict(os.environ, {"MULTIPLEX_PAM_FILE": str(pam), "MULTIPLEX_PAM_CHECK": str(check)})
+
+    def test_the_sudo_rule_skips_the_reader_and_comes_out_cleanly(self):
+        pam, check, env = self.pam_env()
+        with self.a.use(), env:
+            self.assertFalse(agent.pam_installed())
+            self.assertTrue(agent.pam_install()["root_pam"])
+            agent.pam_install()
+            lines = pam.read_text().splitlines()
+            self.assertEqual(lines[0], f"auth      [success=2 default=ignore] pam_exec.so quiet {check}")
+            self.assertEqual(pam.read_text().count(str(check)), 1)
+            self.assertTrue(os.access(check, os.X_OK))
+            self.assertTrue(agent.pam_installed())
+            agent.pam_uninstall()
+            self.assertEqual(pam.read_text(), self.OMARCHY_SUDO)
+            self.assertFalse(check.exists())
+
+    def test_the_phone_check_follows_root_and_the_phone(self):
+        pam, check, env = self.pam_env()
+        with self.a.use(), env:
+            agent.pam_install()
+            user = "anyone"
+            # The check reads the real user's home from the system; point a
+            # copy of it at this test's home instead.
+            script = check.read_text().replace('home=$(getent passwd "$user" | cut -d: -f6)', f"home={self.a.home}")
+            check.write_text(script)
+            run = lambda: subprocess.run(["sh", str(check)], env={**os.environ, "PAM_USER": user}).returncode
+            self.assertNotEqual(run(), 0)
+            agent.save_config(self.a.cfg(root=True))
+            self.assertNotEqual(run(), 0, "no phone watching")
+            agent.state_dir().mkdir(parents=True, exist_ok=True)
+            agent.heartbeat_path().touch()
+            self.assertEqual(run(), 0)
+            agent.save_config(self.a.cfg(root=True, relay="locked"))
+            self.assertNotEqual(run(), 0)
+
+    def test_enable_installs_through_sudo_with_the_phones_password(self):
+        pam, check, env = self.pam_env()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        log = self.root / "sudo.log"
+        fake = bin_dir / "sudo"
+        fake.write_text(
+            "#!/bin/sh\nread -r pw\n"
+            f'echo "$pw" > {log}\n'
+            '[ "$pw" = "hunter2" ] || { echo "Sorry, try again." >&2; exit 1; }\n'
+            'while [ "$1" != "--" ]; do shift; done; shift; exec "$@"\n'
+        )
+        fake.chmod(0o755)
+        with self.a.use(), env, mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+            agent.agent_path().parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(agent.__file__, agent.agent_path())
+            self.assertFalse(agent.pam_enable()["ok"], "no password given")
+            agent.state_dir().mkdir(parents=True, exist_ok=True)
+            agent.root_password_file().write_text("wrong\n")
+            res = agent.pam_enable()
+            self.assertFalse(res["ok"])
+            self.assertIn("try again", res["error"])
+            self.assertFalse(agent.root_password_file().exists(), "the password file never stays")
+            agent.root_password_file().write_text("hunter2\n")
+            self.assertEqual(agent.pam_enable(), {"ok": True, "root_pam": True})
+            self.assertFalse(agent.root_password_file().exists())
+            self.assertIn(str(check), pam.read_text())
+            self.assertEqual(agent.cmd_status(self.a.cfg())["root_pam"], True)
+
     def test_answers_only_go_to_open_questions(self):
         with self.a.use():
             self.assertFalse(agent.cmd_inbox_answer("../../etc", {})["ok"])

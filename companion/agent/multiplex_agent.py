@@ -1504,6 +1504,104 @@ def update_shell_rc(root: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
+# sudo's own rules: skip the laptop's fingerprint reader while the phone can
+# approve. On Omarchy, sudo waits 30 seconds on the reader before it asks for
+# the password (and so the phone). One rule in /etc/pam.d/sudo, before the
+# others, skips the reader while root is on and a phone is watching; if the
+# check fails for any reason, sudo works as before. Needs root to change, so
+# the phone installs it with the root password it keeps (`root-pam enable`).
+
+PHONE_READY = """#!/bin/sh
+# Added by Multiplex: succeeds while PAM_USER's phone can approve sudo,
+# so sudo skips the laptop's fingerprint reader and asks the phone.
+user=${PAM_USER:-${1:-}}
+[ -n "$user" ] || exit 1
+home=$(getent passwd "$user" | cut -d: -f6)
+[ -n "$home" ] || exit 1
+cfg="$home/.config/multiplex/agent.json"
+grep -Eq '"root": *true' "$cfg" 2>/dev/null || exit 1
+# Off, or only while the screen is locked: keep the reader.
+grep -Eq '"relay": *"(off|locked)"' "$cfg" && exit 1
+[ -n "$(find "$home/.local/state/multiplex/phone.seen" -newermt '-45 seconds' 2>/dev/null)" ]
+"""
+
+
+def pam_file() -> Path:
+    return Path(os.environ.get("MULTIPLEX_PAM_FILE") or "/etc/pam.d/sudo")
+
+
+def pam_check() -> Path:
+    return Path(os.environ.get("MULTIPLEX_PAM_CHECK") or "/usr/local/lib/multiplex/phone-ready")
+
+
+def pam_installed() -> bool:
+    return str(pam_check()) in file_text(pam_file()) and pam_check().exists()
+
+
+def pam_uninstall() -> dict:
+    path, check = pam_file(), pam_check()
+    text = file_text(path)
+    if str(check) in text:
+        write_atomic(path, "".join(l for l in text.splitlines(True) if str(check) not in l))
+    with contextlib.suppress(FileNotFoundError):
+        check.unlink()
+    return {"ok": True, "root_pam": False}
+
+
+def pam_install() -> dict:
+    """Adds the rule before sudo's first auth line. On success it skips the
+    auth lines before the password (the reader, and Omarchy's lid check)."""
+    pam_uninstall()
+    path, check = pam_file(), pam_check()
+    lines = file_text(path).splitlines(True)
+    first, skip = None, 0
+    for i, line in enumerate(lines):
+        words = line.split()
+        if not words or words[0] != "auth":
+            continue
+        if "include" in words[1:2] or "substack" in words[1:2]:
+            break
+        first = i if first is None else first
+        skip += 1
+    if first is None:
+        return {"ok": True, "root_pam": False, "note": f"nothing to skip in {path}"}
+    write_atomic(check, PHONE_READY, mode=0o755)
+    lines.insert(first, f"auth      [success={skip} default=ignore] pam_exec.so quiet {check}\n")
+    write_atomic(path, "".join(lines))
+    return {"ok": True, "root_pam": True}
+
+
+def root_password_file() -> Path:
+    return state_dir() / "root.in"
+
+
+def pam_enable() -> dict:
+    """Run as the user: installs the rule through sudo, with the root
+    password the phone left in a private file (deleted at once)."""
+    if pam_installed():
+        return {"ok": True, "root_pam": True}
+    path = root_password_file()
+    try:
+        password = path.read_text().rstrip("\n")
+    except OSError:
+        return {"ok": False, "error": "no root password was given"}
+    finally:
+        with contextlib.suppress(OSError):
+            path.unlink()
+    # MULTIPLEX_SUDO: tests use a stand-in, never the real sudo.
+    sudo = os.environ.get("MULTIPLEX_SUDO") or "sudo"
+    cmd = [sudo, "-S", "-k", "-p", "", "--", sys.executable, str(agent_path()), "root-pam", "install"]
+    try:
+        proc = subprocess.run(cmd, input=password + "\n", capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "error": str(e)}
+    if proc.returncode != 0:
+        why = proc.stderr.strip().splitlines()
+        return {"ok": False, "error": why[-1] if why else f"sudo failed ({proc.returncode})"}
+    return {"ok": True, "root_pam": pam_installed()}
+
+
+# ---------------------------------------------------------------------------
 # Relay: questions, permissions and root passwords for the phone
 
 PHONE_FRESH = 45  # seconds a phone poll counts as "watching"
@@ -2778,6 +2876,7 @@ def cmd_setup(args) -> dict:
             if link.is_symlink():
                 link.unlink()
             link.symlink_to(agent_path())
+    res["root_pam"] = pam_installed()
     if cfg.get("sync") and cfg.get("remote") and not args.no_sync:
         res["sync"] = do_sync(cfg)
         res["ok"] = res["sync"].get("ok", False)
@@ -2853,6 +2952,7 @@ def cmd_status(cfg: dict) -> dict:
         "claude": TOOLS["claude"].installed(),
         "tools": [t.id for t in enabled_tools(cfg)],
         "omarchy": is_omarchy(),
+        "root_pam": pam_installed(),
         "last_sync": status.get("last_sync") or None,
         "last_sync_error": status.get("last_error") or None,
         "last_error": status.get("last_error", ""),
@@ -2958,6 +3058,8 @@ def main(argv: list[str] | None = None) -> int:
     lr.add_argument("tool")
     lr.add_argument("--socket", default="")
     lr.add_argument("--pane", default="")
+    rp = sub.add_parser("root-pam", help="sudo skips the fingerprint reader while the phone can approve")
+    rp.add_argument("action", choices=("enable", "install", "uninstall", "status"))
     hi = sub.add_parser("hub-init")
     hi.add_argument("--path", default="~/multiplex-memory.git")
     hi.add_argument("--pubkey", default="")
@@ -2994,6 +3096,15 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as e:  # a hook must never break Claude
             sys.stderr.write(f"multiplex-agent: {e}\n")
             return 0
+    elif args.cmd == "root-pam":
+        if args.action in ("install", "uninstall") and os.geteuid() != 0 and not os.environ.get("MULTIPLEX_PAM_FILE"):
+            out({"ok": False, "error": "run it with sudo"})
+            return 1
+        res = {"enable": pam_enable, "install": pam_install, "uninstall": pam_uninstall}.get(
+            args.action, lambda: {"ok": True, "root_pam": pam_installed()}
+        )()
+        out(res)
+        return 0 if res.get("ok") else 1
     elif args.cmd == "askpass":
         return cmd_askpass(cfg, args.prompt, ready=args.ready)
     elif args.cmd == "inbox":

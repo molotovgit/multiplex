@@ -129,6 +129,20 @@ void main() {
       expect(c, contains('--root on'));
     });
 
+    test('the sudo rule gets the root password as a private file, never in a command', () async {
+      final pc = FakeComputer((_) => ok({'ok': true, 'root_pam': true}));
+      final files = <String, String>{};
+      final agent = CompanionAgent(pc.run, writeSecret: (path, text) async => files[path] = text);
+      expect(await agent.enableRootRule('hunter2'), isTrue);
+      expect(files, {'.local/state/multiplex/root.in': 'hunter2'});
+      expect(pc.commands.last, endsWith('root-pam enable'));
+      expect(pc.commands.join('\n'), isNot(contains('hunter2')));
+      // Without a way to send a private file it does nothing.
+      final bare = FakeComputer((_) => ok({'ok': true, 'root_pam': true}));
+      expect(await CompanionAgent(bare.run).enableRootRule('hunter2'), isFalse);
+      expect(bare.commands, isEmpty);
+    });
+
     test('sync is off without a hub', () async {
       final pc = FakeComputer((_) => ok({'ok': true}));
       await CompanionAgent(pc.run)

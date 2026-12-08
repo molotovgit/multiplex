@@ -271,6 +271,19 @@ class CompanionAgent {
     return _call(args.join(' '), allowFailure: true);
   }
 
+  /// Lets sudo on this computer skip its fingerprint reader while the phone
+  /// can approve, by adding one rule to sudo's settings. That needs root:
+  /// [password] goes as a private file, never on a command line, so
+  /// without [writeSecret] nothing is done. Returns whether the rule is in.
+  Future<bool> enableRootRule(String password) async {
+    final write = writeSecret;
+    if (write == null) return false;
+    await _run('umask 077 && mkdir -p "\$HOME/.local/state/multiplex"');
+    await write('.local/state/multiplex/root.in', password);
+    final result = await _call('root-pam enable', allowFailure: true);
+    return result['root_pam'] == true;
+  }
+
   /// Takes Claude's hooks out again; memory stays where it is.
   Future<void> uninstall() => _call('uninstall');
 
