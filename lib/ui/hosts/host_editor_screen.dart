@@ -153,7 +153,7 @@ class _HostEditorScreenState extends State<HostEditorScreen> {
                       contentPadding: EdgeInsets.zero,
                       secondary: const Icon(Icons.fingerprint),
                       title: const Text('Ask for fingerprint before connecting'),
-                      subtitle: const Text('Every new connection to this host needs your fingerprint, face or PIN, even when the app is unlocked'),
+                      subtitle: const Text('Every new connection to this server needs your fingerprint, face or PIN, even when the app is unlocked'),
                       value: _askUnlock,
                       onChanged: (on) => setState(() => _askUnlock = on),
                     ),

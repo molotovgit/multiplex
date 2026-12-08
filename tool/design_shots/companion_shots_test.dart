@@ -39,6 +39,7 @@ import 'package:multiplex/ui/companion/pair_screen.dart';
 import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
 import 'package:multiplex/ui/companion/shared_memory_screen.dart';
+import 'package:multiplex/ui/hosts/host_editor_screen.dart';
 import 'package:multiplex/ui/hosts/hosts_screen.dart';
 import 'package:multiplex/ui/keys/key_creator_screen.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
@@ -620,6 +621,22 @@ void main() {
   testWidgets('home', (tester) async {
     pairedByProgram();
     await shot(tester, 'c27-home', const HostsScreen());
+  });
+
+  testWidgets('new server', (tester) async {
+    await shot(tester, 'c28-new-server', const HostEditorScreen());
+  });
+
+  testWidgets('new server · more', (tester) async {
+    await shot(tester, 'c28b-new-server-more', const HostEditorScreen(), act: () => tester.scrollUntilVisible(find.text('Favourite'), 300, scrollable: find.byType(Scrollable).first));
+  });
+
+  testWidgets('connection details', (tester) async {
+    await shot(tester, 'c29-connection-details', HostEditorScreen(host: store.host('h2')));
+  });
+
+  testWidgets("a server's menu", (tester) async {
+    await shot(tester, 'c30-server-menu', const HostsScreen(), act: () => tester.tap(find.byTooltip('Actions for classa')));
   });
 
   testWidgets('home · add', (tester) async {
