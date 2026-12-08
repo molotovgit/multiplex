@@ -92,6 +92,8 @@ void main() {
       // The first address does not answer; the flow moves on.
       'MULTIPLEX_PAIR_ADDRESSES': '127.0.0.2 127.0.0.1',
       'MULTIPLEX_SSH_PORT': '${desk.port}',
+      // The script's own code, even where the full program is installed.
+      'MULTIPLEX_PAIR_PLAIN': '1',
     });
     addTearDown(pair.kill);
     final lines = pair.stdout.transform(utf8.decoder).transform(const LineSplitter()).asBroadcastStream();
