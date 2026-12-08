@@ -423,6 +423,47 @@ class RelayTest(Base):
             # A password piped in with -S is left alone.
             self.assertEqual(run("sudo -S true"), "askpass= args=-S true")
 
+    def test_a_request_whose_asker_died_is_taken_away(self):
+        with self.a.use():
+            gone = subprocess.Popen(["true"])
+            gone.wait()
+            dead = agent.new_request(self.a.cfg(), "sudo", command="true")
+            path = agent.inbox_dir() / f"{dead['id']}.json"
+            path.write_text(json.dumps({**dead, "pid": gone.pid}))
+            live = agent.new_request(self.a.cfg(), "sudo", command="ls")
+            note = agent.new_request(self.a.cfg(), "notice", title="t", body="b")
+            self.assertNotIn("pid", note)
+            self.assertEqual({i["id"] for i in agent.inbox_items()}, {live["id"], note["id"]})
+            self.assertFalse(path.exists())
+
+    def test_askpass_stops_waiting_when_sudo_is_gone(self):
+        with self.a.use():
+            agent.state_dir().mkdir(parents=True, exist_ok=True)
+            agent.heartbeat_path().touch()
+            req = agent.new_request(self.a.cfg(), "sudo", command="true")
+            started = time.time()
+            self.assertIsNone(agent.wait_answer(self.a.cfg(), req["id"], alive=lambda: False))
+            self.assertLess(time.time() - started, 1)
+            self.assertEqual(agent.inbox_items(), [])
+
+    def test_a_stopped_askpass_takes_its_request_away(self):
+        with self.a.use():
+            agent.state_dir().mkdir(parents=True, exist_ok=True)
+            agent.heartbeat_path().touch()
+            agent.save_config(self.a.cfg(root=True))
+            proc = subprocess.Popen(
+                [sys.executable, agent.__file__, "askpass", "pw"]
+            )
+            for _ in range(100):
+                if agent.inbox_items():
+                    break
+                agent.heartbeat_path().touch()
+                time.sleep(0.05)
+            self.assertEqual(len(agent.inbox_items()), 1)
+            proc.terminate()
+            proc.wait(timeout=10)
+            self.assertEqual(list(agent.inbox_dir().glob("*.json")), [])
+
     def test_answers_only_go_to_open_questions(self):
         with self.a.use():
             self.assertFalse(agent.cmd_inbox_answer("../../etc", {})["ok"])

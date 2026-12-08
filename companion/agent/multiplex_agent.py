@@ -40,6 +40,7 @@ import posixpath
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -1545,19 +1546,22 @@ def new_request(cfg: dict, kind: str, **fields) -> dict:
         "created": int(time.time()),
         **fields,
     }
+    if kind != "notice":
+        req["pid"] = os.getpid()  # the process waiting for the answer
     inbox_dir().mkdir(parents=True, exist_ok=True)
     os.chmod(inbox_dir(), 0o700)
     write_atomic(inbox_dir() / f"{req['id']}.json", json.dumps(req), mode=0o600)
     return req
 
 
-def wait_answer(cfg: dict, req_id: str, poll: float = 0.25) -> dict | None:
+def wait_answer(cfg: dict, req_id: str, poll: float = 0.25, alive=lambda: True) -> dict | None:
     """Waits for the phone's answer. Gives up (None) when the phone stops
-    watching or the time is up, so the question falls back to the terminal."""
+    watching, whoever asked is gone (`alive`), or the time is up, so the
+    question falls back to the terminal."""
     ans = inbox_dir() / f"{req_id}.answer"
     deadline = time.time() + int(cfg.get("wait", 540))
     try:
-        while time.time() < deadline:
+        while time.time() < deadline and alive():
             if ans.exists():
                 try:
                     return json.loads(ans.read_text())
@@ -1697,8 +1701,16 @@ def cmd_askpass(cfg: dict, prompt: str, ready: bool = False) -> int:
     if not cfg.get("root") or not phone_checks_in(cfg):
         sys.stderr.write("multiplex: no phone is watching to approve root\n")
         return 1
-    req = new_request(cfg, "sudo", prompt=prompt, command=sudo_command(), user=os.environ.get("USER", ""))
-    answer = wait_answer(cfg, req["id"])
+    # Stopped (sudo given up, Ctrl-C), it still takes its request away.
+    signals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    before = {sig: signal.signal(sig, lambda *_: sys.exit(1)) for sig in signals}
+    sudo_pid = os.getppid()
+    try:
+        req = new_request(cfg, "sudo", prompt=prompt, command=sudo_command(), user=os.environ.get("USER", ""))
+        answer = wait_answer(cfg, req["id"], alive=lambda: os.getppid() == sudo_pid)
+    finally:
+        for sig, handler in before.items():
+            signal.signal(sig, handler)
     if not answer or not answer.get("password"):
         return 1
     sys.stdout.write(answer["password"] + "\n")
@@ -1755,11 +1767,28 @@ def hook_event(cfg: dict, name: str) -> int:
     return 0
 
 
+def process_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass  # someone else's process: it exists
+    return True
+
+
 def inbox_items() -> list[dict]:
+    """Open requests and notices. A request whose asker has died (sudo was
+    stopped, a hook was killed) is taken away, so the phone never answers
+    something nobody waits for."""
     items = []
     for p in sorted(inbox_dir().glob("*.json")):
         with contextlib.suppress(OSError, ValueError):
-            items.append(json.loads(p.read_text()))
+            item = json.loads(p.read_text())
+            if isinstance(item.get("pid"), int) and not process_alive(item["pid"]):
+                p.unlink()
+                continue
+            items.append(item)
     return items
 
 
