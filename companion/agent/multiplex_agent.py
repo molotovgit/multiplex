@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -683,6 +683,15 @@ HUB_README = (
 )
 
 
+# The hub's branch. Not main: GitHub counts commits on a repository's default
+# branch as the owner's contributions, and the backups are not their work.
+HUB_BRANCH = "memory"
+HUB_REF = f"origin/{HUB_BRANCH}"
+# Hubs made before HUB_BRANCH kept the memory on main; the first sync carries
+# it over to HUB_BRANCH and leaves main alone.
+OLD_BRANCH = "main"
+
+
 def ensure_repo(cfg: dict) -> None:
     repo = repo_dir()
     if not (repo / ".git").is_dir():
@@ -706,11 +715,20 @@ def ensure_repo(cfg: dict) -> None:
         (repo / "README.md").write_text(HUB_README)
 
 
-def remote_has_main(cfg: dict) -> bool:
+def remote_branch(cfg: dict) -> str | None:
+    """The hub branch the remote holds: HUB_BRANCH, else an old hub's main."""
     if not cfg.get("remote"):
-        return False
-    proc = git(cfg, "ls-remote", "--heads", "origin", "main", timeout=45)
-    return "refs/heads/main" in proc.stdout
+        return None
+    heads = git(cfg, "ls-remote", "--heads", "origin", HUB_BRANCH, OLD_BRANCH, timeout=45).stdout
+    for branch in (HUB_BRANCH, OLD_BRANCH):
+        if f"refs/heads/{branch}" in heads:
+            return branch
+    return None
+
+
+def fetch_hub(cfg: dict, branch: str, timeout: int) -> None:
+    """Fetches [branch] into HUB_REF, so an old hub's main reads as the hub."""
+    git(cfg, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/{HUB_REF}", timeout=timeout)
 
 
 def has_commits(cfg: dict) -> bool:
@@ -824,10 +842,11 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
     ensure_repo(cfg)
     result = {"pulled": 0, "pushed": 0, "applied": 0, "deleted": 0, "conflict": False}
     remote = bool(cfg.get("remote"))
-    if remote and remote_has_main(cfg):
-        git(cfg, "fetch", "-q", "origin", "main", timeout=TRANSFER_TIMEOUT)
+    branch = remote_branch(cfg) if remote else None
+    if branch:
+        fetch_hub(cfg, branch, TRANSFER_TIMEOUT)
         if not has_commits(cfg):
-            git(cfg, "reset", "-q", "--hard", "origin/main")
+            git(cfg, "reset", "-q", "--hard", HUB_REF)
     work = repo_dir()
     prefixes = enabled_prefixes(cfg)
     # Only the enabled tools' files: a disabled tool's files stay in the hub.
@@ -865,9 +884,9 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
         result["pushed"] = changed
 
     # 2. Bring in the other machines' changes.
-    if remote and git(cfg, "rev-parse", "--verify", "-q", "origin/main", check=False).returncode == 0:
+    if remote and git(cfg, "rev-parse", "--verify", "-q", HUB_REF, check=False).returncode == 0:
         before = git(cfg, "rev-parse", "HEAD").stdout.strip()
-        merge = git(cfg, "merge", "-q", "--no-edit", "-X", "theirs", "origin/main", check=False)
+        merge = git(cfg, "merge", "-q", "--no-edit", "-X", "theirs", HUB_REF, check=False)
         if merge.returncode != 0:
             # -X theirs settles edits; what is left is changed on one side and
             # deleted on the other. Keep whichever copy still exists.
@@ -887,10 +906,11 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
 
     # 4. Share.
     if push and remote and has_commits(cfg):
-        ahead = git(cfg, "rev-list", "--count", "origin/main..HEAD", check=False)
-        needs = ahead.returncode != 0 or ahead.stdout.strip() != "0"
+        ahead = git(cfg, "rev-list", "--count", f"{HUB_REF}..HEAD", check=False)
+        # An old hub has no HUB_BRANCH yet: push to make it, even with nothing new.
+        needs = branch != HUB_BRANCH or ahead.returncode != 0 or ahead.stdout.strip() != "0"
         if needs:
-            proc = git(cfg, "push", "-q", "origin", "HEAD:main", check=False, timeout=TRANSFER_TIMEOUT)
+            proc = git(cfg, "push", "-q", "origin", f"HEAD:{HUB_BRANCH}", check=False, timeout=TRANSFER_TIMEOUT)
             if proc.returncode != 0:
                 raise SyncError("push rejected: " + (proc.stderr.strip() or "unknown"))
     return result
@@ -1030,8 +1050,8 @@ def check_path(path: str, roots: tuple[str, ...]) -> str:
 
 
 def main_ref(cfg: dict) -> str:
-    if git(cfg, "rev-parse", "--verify", "-q", "origin/main", check=False).returncode == 0:
-        return "origin/main"
+    if git(cfg, "rev-parse", "--verify", "-q", HUB_REF, check=False).returncode == 0:
+        return HUB_REF
     return "HEAD"
 
 
@@ -1059,7 +1079,9 @@ def fetch_quietly(cfg: dict) -> None:
     """Best effort: the local clone still has the history when offline."""
     if cfg.get("sync") and cfg.get("remote") and (repo_dir() / ".git").is_dir():
         with contextlib.suppress(SyncError, subprocess.TimeoutExpired, OSError):
-            git(cfg, "fetch", "-q", "origin", "main", check=False, timeout=45)
+            branch = remote_branch(cfg)
+            if branch:
+                fetch_hub(cfg, branch, 45)
 
 
 def parse_log(raw: str) -> list[dict]:
@@ -2966,7 +2988,7 @@ def cmd_hub_init(path: str, pubkey: str) -> dict:
     repo = Path(local_path(path))
     if not (repo / "HEAD").exists():
         repo.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(repo)], capture_output=True, text=True)
+        proc = subprocess.run(["git", "init", "-q", "--bare", "-b", HUB_BRANCH, str(repo)], capture_output=True, text=True)
         if proc.returncode != 0:
             return {"ok": False, "error": proc.stderr.strip()}
     if pubkey:

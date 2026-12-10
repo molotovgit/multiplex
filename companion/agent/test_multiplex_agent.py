@@ -65,21 +65,21 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.hub = self.root / "hub.git"
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.hub)], check=True)
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "memory", str(self.hub)], check=True)
         self.a = Machine(self.root, "alpha", str(self.hub))
         self.b = Machine(self.root, "beta", str(self.hub))
         os.environ.pop("CLAUDE_CONFIG_DIR", None)
 
     def hub_tree(self) -> set[str]:
-        """Every file in the hub's main branch."""
+        """Every file in the hub's memory branch."""
         proc = subprocess.run(
-            ["git", "-C", str(self.hub), "ls-tree", "-r", "--name-only", "main"], capture_output=True, text=True
+            ["git", "-C", str(self.hub), "ls-tree", "-r", "--name-only", "memory"], capture_output=True, text=True
         )
         return set(proc.stdout.split())
 
     def hub_text(self, path: str) -> str:
         return subprocess.run(
-            ["git", "-C", str(self.hub), "show", f"main:{path}"], capture_output=True, text=True, check=True
+            ["git", "-C", str(self.hub), "show", f"memory:{path}"], capture_output=True, text=True, check=True
         ).stdout
 
     def tearDown(self):
@@ -115,6 +115,34 @@ class SyncTest(Base):
         self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "# rules\nbe brief\n")
         self.assertEqual((self.b.project("Work/app") / "memory" / "MEMORY.md").read_text(), "- [x](x.md)\n")
         self.assertTrue((self.b.claude / "skills" / "deploy" / "SKILL.md").exists())
+
+    def test_backups_never_land_on_main(self):
+        """GitHub counts the default branch (main) as the owner's work."""
+        self.a.write(".claude/CLAUDE.md", "one\n")
+        self.assertTrue(self.a.sync()["ok"])
+        heads = subprocess.run(["git", "-C", str(self.hub), "branch", "--format=%(refname:short)"], capture_output=True, text=True).stdout.split()
+        self.assertEqual(heads, ["memory"])
+
+    def test_an_old_hub_on_main_moves_to_memory_and_main_is_left_alone(self):
+        # An old agent's hub: the memory on main.
+        self.a.write(".claude/CLAUDE.md", "old rules\n")
+        self.assertTrue(self.a.sync()["ok"])
+        git = lambda *a: subprocess.run(["git", "-C", str(self.hub), *a], capture_output=True, text=True, check=True).stdout.strip()
+        git("branch", "-m", "memory", "main")
+        old_main = git("rev-parse", "main")
+
+        # A new machine picks the memory up from main ...
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "old rules\n")
+        # ... and its first sync makes memory, with main's history kept.
+        self.assertEqual(git("rev-parse", "memory"), old_main)
+        self.b.write(".claude/CLAUDE.md", "new rules\n")
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual(git("rev-parse", "main"), old_main)
+        self.assertEqual(self.hub_text("claude/CLAUDE.md"), "new rules\n")
+        # Once memory exists, main is ignored.
+        self.assertTrue(self.a.sync()["ok"])
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "new rules\n")
 
     def test_machine_state_is_never_synced(self):
         self.a.claude.mkdir(parents=True)
@@ -189,7 +217,7 @@ class SyncTest(Base):
         self.assertEqual(self.a.sync(sync=False)["skipped"], "sync is off")
         self.assertEqual(
             subprocess.run(
-                ["git", "-C", str(self.hub), "rev-parse", "-q", "--verify", "main"], capture_output=True
+                ["git", "-C", str(self.hub), "rev-parse", "-q", "--verify", "memory"], capture_output=True
             ).returncode,
             1,
         )
@@ -586,7 +614,7 @@ class HistoryTest(Base):
 
     def hub_log(self) -> list[str]:
         proc = subprocess.run(
-            ["git", "-C", str(self.hub), "log", "--format=%s", "main"], capture_output=True, text=True, check=True
+            ["git", "-C", str(self.hub), "log", "--format=%s", "memory"], capture_output=True, text=True, check=True
         )
         return proc.stdout.splitlines()
 
@@ -1237,7 +1265,7 @@ class SharedCommandTest(Base):
             self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "mine\n\n" + block('Use tabs.\nNo "emoji" ✓\n'))
         self.assertEqual(self.hub_text("shared/MEMORY.md"), 'Use tabs.\nNo "emoji" ✓\n')
         log = subprocess.run(
-            ["git", "-C", str(self.hub), "log", "-1", "--format=%s", "main"], capture_output=True, text=True
+            ["git", "-C", str(self.hub), "log", "-1", "--format=%s", "memory"], capture_output=True, text=True
         )
         self.assertEqual(log.stdout.strip(), "Shared memory from alpha")
         self.assertTrue(self.b.sync()["ok"])
