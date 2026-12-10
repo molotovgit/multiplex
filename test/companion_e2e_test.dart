@@ -38,7 +38,7 @@ void main() {
   tearDown(() => root.delete(recursive: true));
 
   test(
-    'installs, syncs memory and relays a permission and sudo to the phone',
+    'installs, syncs memory, tells the phone of a permission and relays sudo to it',
     () async {
       final script = File('companion/agent/multiplex_agent.py').readAsStringSync();
       final agent = CompanionAgent(run, script: script);
@@ -72,20 +72,21 @@ void main() {
       hook.stdin.write(
         jsonEncode({
           'tool_name': 'Bash',
+          'session_id': 's1',
           'tool_input': {'command': 'make deploy'},
           'cwd': '$home/Work',
         }),
       );
       await hook.stdin.close();
-      final batch = await agent.waitInbox(timeout: const Duration(seconds: 10));
-      final request = batch.requests.single;
-      expect(request.title, 'Allow Bash?');
-      expect(request.detail, 'make deploy');
-      expect(request.cwd, '~/Work');
-      await agent.answer(request.id, CompanionRequest.allow());
-      final decision = jsonDecode(await hook.stdout.transform(utf8.decoder).join()) as Map;
-      expect(decision['hookSpecificOutput']['decision'], {'behavior': 'allow'});
+      // It does not wait for the phone: the terminal asks, the phone is told.
+      expect(await hook.stdout.transform(utf8.decoder).join(), isEmpty);
       expect(await hook.exitCode, 0);
+      final batch = await agent.waitInbox(timeout: const Duration(seconds: 10));
+      expect(batch.requests, isEmpty);
+      final notice = batch.notices.single;
+      expect(notice.title, 'Work · Claude needs permission');
+      expect(notice.body, 'Bash: make deploy');
+      expect((notice.type, notice.cwd, notice.opensAi), ('permission', '~/Work', true));
 
       // sudo -A asks the askpass helper, which asks the phone.
       final askpass = await Process.start(

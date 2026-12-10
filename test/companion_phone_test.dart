@@ -142,8 +142,8 @@ void main() {
     expect(denied.stdout.trim(), isEmpty);
   }, skip: !canRunMachines());
 
-  testWidgets('a question from Claude is answered on the phone', (tester) async {
-    await phone(tester);
+  testWidgets('a question from Claude stays in its terminal, and the phone hears of it', (tester) async {
+    final (_, _, posted) = await phone(tester);
     // The hook input Claude Code sends for AskUserQuestion.
     final input = jsonEncode({
       'session_id': 'f4270f03-85ac-472f-a2c6-5ade8be00945',
@@ -164,23 +164,20 @@ void main() {
         ],
       },
     });
-    final hook = omarchy.runWithInput('$program hook ask', input);
-    await until(tester, () => find.text('Postgres').evaluate().isNotEmpty);
-    await tester.tap(find.text('Postgres'));
-    await tester.pump();
-    await tester.tap(find.text('Send'));
-    final out = await settle(tester, hook);
-    final decision = jsonDecode(out.stdout)['hookSpecificOutput'] as Map<String, dynamic>;
-    expect(decision['permissionDecision'], 'allow');
-    expect(decision['updatedInput']['answers'], {'Which database should the sync index use?': 'Postgres'});
+    // The hook does not hold Claude up: its menu shows in the terminal.
+    final out = await settle(tester, omarchy.runWithInput('$program hook ask', input));
+    expect(out.stdout.toString().trim(), isEmpty);
+    // The phone is told, with a notice that opens that terminal; the inbox has nothing to answer.
+    await until(tester, () => posted.contains('app · Claude asks you'));
+    expect(find.text('Postgres'), findsNothing);
   }, skip: !canRunMachines());
 
   final realClaude =
       Platform.environment['MULTIPLEX_REAL_CLAUDE'] == '1' &&
       Process.runSync('sh', ['-c', 'command -v claude']).exitCode == 0;
 
-  testWidgets('Claude Code waits for the phone to allow a command', (tester) async {
-    final (_, unlock, posted) = await phone(tester);
+  testWidgets('Claude Code asks for a permission in its terminal and tells the phone', (tester) async {
+    final (_, _, posted) = await phone(tester);
     final work = Directory('${omarchy.home}/Work/app')..createSync(recursive: true);
     String hook(String event) => 'HOME=${omarchy.home} $program hook $event';
     final settings = File('${root.path}/claude-settings.json')
@@ -214,11 +211,9 @@ void main() {
       'default',
       'Run this exact command with the Bash tool: echo phone-ok > ${work.path}/proof.txt . Then reply DONE.',
     ], workingDirectory: work.path);
-    await until(tester, () => find.text('Allow Bash?').evaluate().isNotEmpty, limit: 120);
-    await tester.tap(find.text('Allow'));
+    // Not held for the phone: with no one at the terminal (-p) it is refused at once.
     await settle(tester, claude);
-    expect(File('${work.path}/proof.txt').readAsStringSync().trim(), 'phone-ok');
-    expect(unlock.reasons, ['Allow Bash']);
-    await until(tester, () => posted.contains('Claude finished on omarchy'));
+    await until(tester, () => posted.contains('app · Claude needs permission'), limit: 120);
+    expect(find.text('Allow Bash?'), findsNothing);
   }, skip: !realClaude);
 }
