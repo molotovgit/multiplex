@@ -47,12 +47,13 @@ import subprocess
 import sys
 import time
 import uuid
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -205,11 +206,29 @@ COMMON_NEVER = (
 UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
+# A transcript can be 100 MB; its folder and first words are at the start,
+# its latest branch and summary at the end.
+TRANSCRIPT_EDGE = 256 * 1024
+
+
+def transcript_lines(path: Path) -> list[str]:
+    """The whole lines in the first and last TRANSCRIPT_EDGE bytes."""
+    with path.open("rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(0)
+        if size <= 2 * TRANSCRIPT_EDGE:
+            return f.read().decode(errors="replace").splitlines()
+        head = f.read(TRANSCRIPT_EDGE).decode(errors="replace").splitlines()[:-1]
+        f.seek(size - TRANSCRIPT_EDGE)
+        tail = f.read().decode(errors="replace").splitlines()[1:]
+    return head + tail
+
+
 def read_transcript(path: Path) -> dict:
     """Claude Code: folder, branch and title of a projects/*/<id>.jsonl."""
     info = {"cwd": "", "branch": "", "title": "", "remote": ""}
-    with contextlib.suppress(OSError), path.open(errors="replace") as f:
-        for line in f:
+    with contextlib.suppress(OSError):
+        for line in transcript_lines(path):
             try:
                 entry = json.loads(line)
             except ValueError:
@@ -654,6 +673,15 @@ def git_env(cfg: dict) -> dict:
             f"-o StrictHostKeyChecking={checking} -o UserKnownHostsFile={shlex.quote(str(known))} "
             "-o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
         )
+        # One connection for a sync's fetch and push, kept a minute for the
+        # syncs that follow while the AI works: each new one costs a handshake.
+        runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+        folder = Path(runtime) if runtime and os.path.isdir(runtime) else state_dir()
+        control = folder / "multiplex-ssh-%C"
+        if len(str(control)) + 40 < 100:  # sockets have a short path limit
+            env["GIT_SSH_COMMAND"] += (
+                f" -o ControlMaster=auto -o ControlPath={shlex.quote(str(control))} -o ControlPersist=60"
+            )
     return env
 
 
@@ -716,20 +744,19 @@ def ensure_repo(cfg: dict) -> None:
         (repo / "README.md").write_text(HUB_README)
 
 
-def remote_branch(cfg: dict) -> str | None:
-    """The hub branch the remote holds: HUB_BRANCH, else an old hub's main."""
+def fetch_hub(cfg: dict, timeout: int) -> str | None:
+    """Fetches the hub into HUB_REF in one round trip and returns its branch:
+    HUB_BRANCH, else an old hub's main (one more trip, once), else None for
+    an empty remote."""
     if not cfg.get("remote"):
         return None
-    heads = git(cfg, "ls-remote", "--heads", "origin", HUB_BRANCH, OLD_BRANCH, timeout=45).stdout
     for branch in (HUB_BRANCH, OLD_BRANCH):
-        if f"refs/heads/{branch}" in heads:
+        proc = git(cfg, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/{HUB_REF}", check=False, timeout=timeout)
+        if proc.returncode == 0:
             return branch
+        if "couldn't find remote ref" not in proc.stderr:
+            raise SyncError(f"git fetch: {proc.stderr.strip() or 'failed'}")
     return None
-
-
-def fetch_hub(cfg: dict, branch: str, timeout: int) -> None:
-    """Fetches [branch] into HUB_REF, so an old hub's main reads as the hub."""
-    git(cfg, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/{HUB_REF}", timeout=timeout)
 
 
 def has_commits(cfg: dict) -> bool:
@@ -774,26 +801,40 @@ def hub_files(cfg: dict) -> set[str]:
         if root.is_dir():
             for p in root.rglob("*"):
                 if p.is_file():
-                    path = f"{tool.id}/{p.relative_to(root).as_posix()}"
-                    if path.endswith(PACKED) and is_session_file(path[: -len(PACKED)]):
-                        path = path[: -len(PACKED)]
-                    found.add(path)
+                    found.add(key_of(f"{tool.id}/{p.relative_to(root).as_posix()}"))
     return found
 
 
-# Sessions go into the hub gzipped: a long one passes GitHub's 100 MB file
-# limit as plain text. Memory stays plain, so its history reads as text.
-PACKED = ".gz"
-# Past this even packed (screenshots barely shrink), a session stays out of
-# the hub: GitHub refuses a file over 100 MB, and so the whole push.
-PACKED_LIMIT = 95 * 1024 * 1024
-# Sessions left out of this sync for their size, for the sync result.
-too_big: list[str] = []
+# Sessions go into the hub in compressed pieces: a session only ever grows at
+# its end, so its finished pieces never change again and a sync uploads only
+# the last, small one. (One file packed whole would be a new 40 MB upload at
+# every turn, and could pass GitHub's 100 MB file limit.) Memory stays plain,
+# so its history reads as text.
+PARTS = ".parts"
+PART_SIZE = 4 * 1024 * 1024
+PART_NAME = re.compile(r"(.+)\.parts/[0-9]{4}\.gz")
+OLD_PACKED = ".gz"  # agent 1.4.0 packed a session whole
 
 
-def stored(path: str) -> Path:
-    """Where the hub's working tree keeps [path]."""
-    return repo_dir() / (path + PACKED if is_session_file(path) else path)
+def parts_dir(path: str) -> Path:
+    return repo_dir() / (path + PARTS)
+
+
+def key_of(name: str) -> str:
+    """The hub path a file of the hub's working tree belongs to."""
+    m = PART_NAME.fullmatch(name)
+    if m and is_session_file(m.group(1)):
+        return m.group(1)
+    if name.endswith(OLD_PACKED) and is_session_file(name[: -len(OLD_PACKED)]):
+        return name[: -len(OLD_PACKED)]
+    return name
+
+
+def stored_names(path: str) -> tuple[str, ...]:
+    """Every name [path] may have in the hub's working tree."""
+    if is_session_file(path):
+        return (path, path + OLD_PACKED, path + PARTS)
+    return (path,)
 
 
 def unpack(data: bytes | None) -> bytes | None:
@@ -805,50 +846,146 @@ def unpack(data: bytes | None) -> bytes | None:
         return None
 
 
+def pack(data: bytes) -> bytes:
+    # mtime=0: the same piece packs to the same bytes, so git sees no change.
+    return gzip.compress(data, compresslevel=6, mtime=0)
+
+
+def same_piece(target: Path, piece: bytes) -> bool:
+    """Whether the packed file holds [piece], by the checksum and length in
+    its gzip trailer: no need to unpack it."""
+    try:
+        with target.open("rb") as f:
+            if f.seek(0, os.SEEK_END) < 18:
+                return False
+            f.seek(-8, os.SEEK_END)
+            trailer = f.read(8)
+    except OSError:
+        return False
+    crc, size = int.from_bytes(trailer[:4], "little"), int.from_bytes(trailer[4:], "little")
+    return crc == zlib.crc32(piece) and size == len(piece) & 0xFFFFFFFF
+
+
+def part_files(path: str) -> list[Path]:
+    folder = parts_dir(path)
+    return sorted(p for p in folder.glob("*.gz") if PART_NAME.fullmatch(f"{path}{PARTS}/{p.name}")) if folder.is_dir() else []
+
+
 def read_hub(path: str) -> bytes | None:
-    """[path]'s bytes in the hub's working tree, unpacked; a hub written by
-    an agent before 1.4 holds sessions plain."""
+    """[path]'s bytes in the hub's working tree, unpacked. Hubs written by
+    older agents hold a session plain, or packed whole."""
     if is_session_file(path):
-        packed = unpack(file_bytes(repo_dir() / (path + PACKED)))
-        if packed is not None:
-            return packed
+        parts = part_files(path)
+        if parts:
+            pieces = [unpack(file_bytes(p)) for p in parts]
+            return None if any(x is None for x in pieces) else b"".join(pieces)
+        whole = unpack(file_bytes(repo_dir() / (path + OLD_PACKED)))
+        if whole is not None:
+            return whole
     return file_bytes(repo_dir() / path)
 
 
 def write_hub(path: str, data: bytes | None) -> bool:
-    """Puts [data] in the hub at [path], packed for a session. Unchanged
-    content is left alone, however another machine's gzip packed it."""
+    """Puts [data] in the hub at [path]; a session in pieces, writing only
+    the pieces whose content changed."""
     if data is None:
         return False
     if not is_session_file(path):
         return write_if_changed(data, repo_dir() / path)
-    plain = repo_dir() / path
-    if read_hub(path) == data and not plain.exists():
-        return False
-    packed = gzip.compress(data, compresslevel=6, mtime=0)
-    if len(packed) > PACKED_LIMIT:
-        too_big.append(path)  # the hub keeps its last copy, if any
-        return False
-    write_if_changed(packed, stored(path))
-    with contextlib.suppress(FileNotFoundError):
-        plain.unlink()
-    return True
+    changed = False
+    for old in (repo_dir() / path, repo_dir() / (path + OLD_PACKED)):
+        with contextlib.suppress(FileNotFoundError):
+            old.unlink()
+            changed = True
+    folder = parts_dir(path)
+    pieces = [data[i : i + PART_SIZE] for i in range(0, len(data), PART_SIZE)] or [b""]
+    for i, piece in enumerate(pieces):
+        target = folder / f"{i:04d}.gz"
+        if not same_piece(target, piece):
+            write_if_changed(pack(piece), target)
+            changed = True
+    for extra in part_files(path)[len(pieces) :]:
+        extra.unlink()
+        changed = True
+    return changed
 
 
 def remove_hub(path: str) -> None:
-    for p in {repo_dir() / path, stored(path)}:
-        with contextlib.suppress(FileNotFoundError):
-            p.unlink()
+    for name in stored_names(path):
+        target = repo_dir() / name
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                target.unlink()
 
 
-def pack_sessions(cfg: dict) -> int:
-    """Packs sessions an older agent left plain in the hub."""
+def pack_sessions(cfg: dict, hub: set[str]) -> int:
+    """Puts sessions an older agent left plain or packed whole into pieces."""
     packed = 0
-    for path in hub_files(cfg):
-        if is_session_file(path) and (repo_dir() / path).exists():
-            write_hub(path, file_bytes(repo_dir() / path))
-            packed += 1
+    for path in hub:
+        if is_session_file(path) and not part_files(path):
+            if write_hub(path, read_hub(path)):
+                packed += 1
     return packed
+
+
+# What the files were when the hub last matched them: size and change time
+# per hub path. A sync reads only files whose size or time differ.
+def scan_path() -> Path:
+    return state_dir() / "scan.json"
+
+
+def load_scan() -> dict[str, list[int]]:
+    with contextlib.suppress(OSError, ValueError, TypeError):
+        data = json.loads(scan_path().read_text())
+        if isinstance(data, dict) and data.get("v") == 1 and isinstance(data.get("files"), dict):
+            return data["files"]
+    return {}
+
+
+def save_scan(files: dict[str, list[int]]) -> None:
+    write_atomic(scan_path(), json.dumps({"v": 1, "files": files}))
+
+
+def file_sig(p: Path) -> list[int] | None:
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+
+# The hub commit last applied here, so the next sync applies only what
+# changed since; a change of tools or of the sessions switch applies all.
+def applied_path() -> Path:
+    return state_dir() / "applied.json"
+
+
+def apply_scope(cfg: dict) -> str:
+    return json.dumps([sorted(t.id for t in enabled_tools(cfg)), bool(cfg.get("sessions"))])
+
+
+def load_applied(cfg: dict) -> str | None:
+    with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+        data = json.loads(applied_path().read_text())
+        if data["scope"] == apply_scope(cfg):
+            return data["rev"]
+    return None
+
+
+def save_applied(cfg: dict, rev: str) -> None:
+    write_atomic(applied_path(), json.dumps({"rev": rev, "scope": apply_scope(cfg)}))
+
+
+def changed_since(cfg: dict, rev: str | None) -> set[str] | None:
+    """Hub paths changed between [rev] and HEAD; None when that is unknown."""
+    if not rev:
+        return None
+    proc = git(cfg, "diff", "--name-only", "-z", "--no-renames", rev, "HEAD", "--", check=False)
+    if proc.returncode != 0:
+        return None
+    return {key_of(n) for n in proc.stdout.split("\0") if n}
 
 
 def enabled_prefixes(cfg: dict) -> tuple[str, ...]:
@@ -918,9 +1055,8 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
     ensure_repo(cfg)
     result = {"pulled": 0, "pushed": 0, "applied": 0, "deleted": 0, "conflict": False}
     remote = bool(cfg.get("remote"))
-    branch = remote_branch(cfg) if remote else None
+    branch = fetch_hub(cfg, TRANSFER_TIMEOUT) if remote else None
     if branch:
-        fetch_hub(cfg, branch, TRANSFER_TIMEOUT)
         if not has_commits(cfg):
             git(cfg, "reset", "-q", "--hard", HUB_REF)
     work = repo_dir()
@@ -928,11 +1064,22 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
     # Only the enabled tools' files: a disabled tool's files stay in the hub.
     manifest = {p for p in load_manifest() if p.startswith(prefixes)}
 
-    # 1. What changed here goes into a commit.
+    # 1. What changed here goes into a commit. Files whose size and time
+    # match the last sync are not read.
     local = local_files(cfg)
-    too_big.clear()
-    changed = pack_sessions(cfg)
+    scan = load_scan()
+    seen: dict[str, list[int]] = {}
+    written: set[str] = set()  # the hub now holds exactly the local file
+    in_hub = hub_files(cfg)
+    changed = pack_sessions(cfg, in_hub)
     for path, src in local.items():
+        sig = file_sig(src)
+        if sig is None:
+            continue
+        seen[path] = sig
+        if scan.get(path) == sig and path in in_hub:
+            continue
+        written.add(path)
         if write_hub(path, hub_bytes(path, src)):
             changed += 1
             if is_session_file(path):
@@ -975,14 +1122,19 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
             result["conflict"] = True
         after = git(cfg, "rev-parse", "HEAD").stdout.strip()
         if before != after:
-            diff = git(cfg, "diff", "--name-only", before, after).stdout.split()
+            diff = {key_of(n) for n in git(cfg, "diff", "--name-only", "-z", before, after).stdout.split("\0") if n}
+            written -= diff  # another machine changed it too: apply the merged copy
             result["pulled"] = len([d for d in diff if d.startswith((*prefixes, "shared/"))])
 
-    # 3. Apply the hub to this machine.
-    result["applied"], result["deleted"] = apply_hub(cfg, manifest, local)
-
-    if too_big:
-        result["too_big"] = sorted(too_big)
+    # 3. Apply the hub to this machine: only what changed since last time.
+    head = git(cfg, "rev-parse", "HEAD", check=False).stdout.strip()
+    only = changed_since(cfg, load_applied(cfg))
+    if only is not None:
+        only -= {p for p in written if not is_instructions(p)}
+    result["applied"], result["deleted"] = apply_hub(cfg, manifest, local, only=only, scan=seen)
+    save_scan(seen)
+    if head:
+        save_applied(cfg, head)
 
     # 4. Share.
     if push and remote and has_commits(cfg):
@@ -996,23 +1148,37 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
     return result
 
 
-def apply_hub(cfg: dict, manifest: set[str], local: dict[str, Path]) -> tuple[int, int]:
+def apply_hub(
+    cfg: dict,
+    manifest: set[str],
+    local: dict[str, Path],
+    only: set[str] | None = None,
+    scan: dict[str, list[int]] | None = None,
+) -> tuple[int, int]:
     """Makes the enabled tools' folders match the hub's working tree: copies
     what differs, deletes what left the hub since the last sync, and writes
-    the shared memory into every instruction file. Returns (applied, deleted)."""
+    the shared memory into every instruction file. With [only], just those
+    hub paths are compared and copied. [scan] gets the new size and time of
+    every file written here. Returns (applied, deleted)."""
     work = repo_dir()
     hub = hub_files(cfg)
     shared = norm_text(file_text(work / SHARED_FILE))
     applied = deleted = 0
-    for path in hub:
-        if not is_instructions(path) and wanted_locally(path, cfg) and write_if_changed(read_hub(path), hub_to_local(path)):
-            applied += 1
+    for path in hub if only is None else hub & only:
+        if not is_instructions(path) and wanted_locally(path, cfg):
+            dst = hub_to_local(path)
+            if write_if_changed(read_hub(path), dst):
+                applied += 1
+            if scan is not None and (sig := file_sig(dst)) is not None:
+                scan[path] = sig
     for path in (manifest & set(local)) - hub:
         # Was in the hub last time and is gone now: delete here too.
         if not is_instructions(path):
             with contextlib.suppress(OSError):
                 hub_to_local(path).unlink()
                 deleted += 1
+            if scan is not None:
+                scan.pop(path, None)
     for tool in enabled_tools(cfg):
         path = f"{tool.id}/{tool.instructions}"
         dst = tool.dir() / tool.instructions
@@ -1024,6 +1190,8 @@ def apply_hub(cfg: dict, manifest: set[str], local: dict[str, Path]) -> tuple[in
             outside = split_block(file_text(dst))[0]
         if write_instructions(dst, outside, shared):
             applied += 1
+        if scan is not None and path in scan and (sig := file_sig(dst)) is not None:
+            scan[path] = sig
     save_manifest({p for p in hub if wanted_locally(p, cfg)})
     write_atomic(shared_state_path(), json.dumps({"text": shared}))
     return applied, deleted
@@ -1159,9 +1327,7 @@ def fetch_quietly(cfg: dict) -> None:
     """Best effort: the local clone still has the history when offline."""
     if cfg.get("sync") and cfg.get("remote") and (repo_dir() / ".git").is_dir():
         with contextlib.suppress(SyncError, subprocess.TimeoutExpired, OSError):
-            branch = remote_branch(cfg)
-            if branch:
-                fetch_hub(cfg, branch, 45)
+            fetch_hub(cfg, 45)
 
 
 def parse_log(raw: str) -> list[dict]:
@@ -1171,12 +1337,14 @@ def parse_log(raw: str) -> list[dict]:
         parts = record.split("\0")
         rev, ctime, author, subject = (parts[0].split("\x1f") + ["", "", "", ""])[:4]
         names = [p.lstrip("\n") for p in parts[1:]]
-        files = []
+        files: dict[str, str] = {}
         for i in range(0, len(names) - 1, 2):
-            change, path = names[i], names[i + 1]
+            change, path = names[i], key_of(names[i + 1])
             if not change or path in HUB_NOISE:
                 continue
-            files.append({"path": path, "change": change[0] if change[0] in "AD" else "M"})
+            kind = change[0] if change[0] in "AD" else "M"
+            # A session's pieces count as one file: added or deleted only if all were.
+            files[path] = kind if files.get(path, kind) == kind else "M"
         m = MACHINE_IN_MESSAGE.match(subject)
         versions.append(
             {
@@ -1185,7 +1353,7 @@ def parse_log(raw: str) -> list[dict]:
                 "time": int(ctime or 0),
                 "machine": m.group(1) if m else author,
                 "message": subject,
-                "files": files,
+                "files": [{"path": p, "change": c} for p, c in files.items()],
             }
         )
     return versions
@@ -1227,12 +1395,35 @@ def object_type(cfg: dict, rev: str, path: str) -> str:
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
+def session_at(cfg: dict, rev: str, path: str) -> bytes | None:
+    """A session as it was at [rev]: its pieces joined, or an older agent's copy."""
+
+    def blob(name: str) -> bytes | None:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir()), "cat-file", "blob", f"{rev}:{name}"],
+            env=git_env(cfg), capture_output=True, timeout=60,
+        )
+        return proc.stdout if proc.returncode == 0 else None
+
+    names = git(cfg, "ls-tree", "-r", "-z", "--name-only", rev, "--", path + PARTS, check=False).stdout
+    parts = sorted(n for n in names.split("\0") if PART_NAME.fullmatch(n))
+    if parts:
+        pieces = [unpack(blob(n)) for n in parts]
+        return None if any(p is None for p in pieces) else b"".join(pieces)
+    whole = unpack(blob(path + OLD_PACKED))
+    return whole if whole is not None else blob(path)
+
+
 def cmd_show(cfg: dict, rev: str, path: str) -> dict:
     check_rev(rev)
     check_path(path, history_roots(cfg))
     if not history_ready(cfg):
         raise SyncError("There is no memory history on this computer yet.")
     full = resolve_rev(cfg, rev)
+    if is_session_file(path):
+        data = session_at(cfg, full, path)
+        text, truncated = capped((data or b"").decode(errors="replace"))
+        return {"ok": True, "rev": full, "path": path, "text": text, "exists": data is not None, "truncated": truncated, "diff": ""}
     kind = object_type(cfg, full, path)
     if kind and kind != "blob":
         raise SyncError("That is a folder, not a file.")
@@ -1267,6 +1458,7 @@ def cmd_show(cfg: dict, rev: str, path: str) -> dict:
 def restore_tree(cfg: dict, rev: str, paths: tuple[str, ...]) -> int:
     """Makes `paths` in the hub's working tree and index what they were at
     `rev`. Returns how many files that changes."""
+    paths = tuple(n for p in paths for n in stored_names(p))
     git(cfg, "--literal-pathspecs", "rm", "-r", "-q", "--ignore-unmatch", "--", *paths)
     for path in paths:
         if object_type(cfg, rev, path):
@@ -2044,6 +2236,7 @@ def session_tools() -> list[Tool]:
 
 def cmd_sessions_list(cfg: dict, limit: int) -> dict:
     found: dict[str, dict] = {}
+    scanned = load_scan()  # sessions whose hub copy matched them at the last sync
     meta_dir = repo_dir() / "sessions"
     for p in meta_dir.glob("*.json") if meta_dir.is_dir() else []:
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
@@ -2063,7 +2256,7 @@ def cmd_sessions_list(cfg: dict, limit: int) -> dict:
             # The hub's record stands unless work went on here since: a copy
             # pulled from the hub is newer on disk but the same session.
             if sid in found and (
-                found[sid].get("updated", 0) >= mtime or read_hub(path) == file_bytes(t)
+                found[sid].get("updated", 0) >= mtime or (scanned.get(path) == file_sig(t) or read_hub(path) == file_bytes(t))
             ):
                 continue
             info = tool.reader(t)
@@ -2088,12 +2281,9 @@ def find_transcript(tool: Tool, sid: str) -> Path | None:
     for t in root.glob(tool.transcripts) if root.is_dir() else []:
         if session_id_of(tool, t) == sid:
             return t
-    hub = repo_dir() / tool.id
-    found = [*hub.glob(tool.transcripts + PACKED), *hub.glob(tool.transcripts)] if hub.is_dir() else []
-    for t in found:
-        name = t.with_suffix("") if t.suffix == PACKED else t
-        if session_id_of(tool, name) == sid:
-            path = tool.id + "/" + str(name.relative_to(hub)).replace(os.sep, "/")
+    for path in sorted(hub_files({"tools": [tool.id]})):
+        found = split_hub(path)
+        if found and found[0] is tool and is_session_file(path) and session_id_of(tool, Path(path)) == sid:
             dst = hub_to_local(path)
             write_if_changed(read_hub(path), dst)
             return dst

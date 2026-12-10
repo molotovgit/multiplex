@@ -214,69 +214,181 @@ class SyncTest(Base):
     def session_line(self, text: str) -> str:
         return json.dumps({"type": "user", "cwd": str(self.a.home / "Work/app"), "message": {"content": text}}) + "\n"
 
-    def test_sessions_go_to_the_hub_compressed_and_memory_stays_plain(self):
+    def hub_names(self) -> list[str]:
+        return subprocess.run(["git", "-C", str(self.hub), "ls-tree", "-r", "--name-only", "memory"], capture_output=True, text=True).stdout.split()
+
+    def hub_session(self, key_end: str) -> bytes:
         import gzip
 
+        parts = sorted(n for n in self.hub_names() if f"{key_end}.parts/" in n)
+        self.assertTrue(parts, key_end)
+        blob = lambda n: subprocess.run(["git", "-C", str(self.hub), "show", f"memory:{n}"], capture_output=True, check=True).stdout
+        return b"".join(gzip.decompress(blob(n)) for n in parts)
+
+    def last_commit_files(self) -> list[str]:
+        return subprocess.run(
+            ["git", "-C", str(self.hub), "show", "--name-only", "--format=", "memory"], capture_output=True, text=True
+        ).stdout.split()
+
+    def test_sessions_go_to_the_hub_in_compressed_pieces_and_memory_stays_plain(self):
         proj = self.a.project("Work/app")
         (proj / "memory").mkdir(parents=True)
         (proj / "memory" / "MEMORY.md").write_text("- plain note\n")
         body = self.session_line("x" * 200) * 2000
         (proj / "1234abcd-0000.jsonl").write_text(body)
-        self.assertTrue(self.a.sync()["ok"])
+        with mock.patch.object(agent, "PART_SIZE", 64 * 1024):
+            self.assertTrue(self.a.sync()["ok"])
 
-        tree = self.hub_tree()
-        session = next(p for p in tree if p.endswith("1234abcd-0000.jsonl.gz"))
-        self.assertFalse(any(p.endswith("1234abcd-0000.jsonl") for p in tree))
-        raw = subprocess.run(["git", "-C", str(self.hub), "show", f"memory:{session}"], capture_output=True, check=True).stdout
-        self.assertLess(len(raw), len(body) // 10)
-        self.assertEqual(gzip.decompress(raw).decode(), body)
-        memory = next(p for p in tree if p.endswith("memory/MEMORY.md"))
-        self.assertEqual(self.hub_text(memory), "- plain note\n")
+            names = self.hub_names()
+            self.assertGreater(len([n for n in names if "1234abcd-0000.jsonl.parts/" in n]), 3)
+            self.assertFalse(any(n.endswith(("1234abcd-0000.jsonl", "1234abcd-0000.jsonl.gz")) for n in names))
+            self.assertEqual(self.hub_session("1234abcd-0000.jsonl").decode(), body)
+            memory = next(n for n in names if n.endswith("memory/MEMORY.md"))
+            self.assertEqual(self.hub_text(memory), "- plain note\n")
 
-        # The other machine gets the session back as plain text.
-        self.assertTrue(self.b.sync()["ok"])
-        self.assertEqual((self.b.project("Work/app") / "1234abcd-0000.jsonl").read_text(), body)
-        # Nothing changed: no new commit, however the session was packed.
-        count = lambda: subprocess.run(["git", "-C", str(self.hub), "rev-list", "--count", "memory"], capture_output=True, text=True).stdout
-        before = count()
-        self.assertTrue(self.a.sync()["ok"])
-        self.assertTrue(self.b.sync()["ok"])
-        self.assertEqual(count(), before)
+            # The other machine gets the session back as plain text.
+            self.assertTrue(self.b.sync()["ok"])
+            self.assertEqual((self.b.project("Work/app") / "1234abcd-0000.jsonl").read_text(), body)
 
-        # A session deleted on one machine leaves the hub.
-        (proj / "1234abcd-0000.jsonl").unlink()
-        self.assertTrue(self.a.sync()["ok"])
-        self.assertFalse(any("1234abcd-0000" in p for p in self.hub_tree() if p.startswith("claude/")))
-        self.assertTrue(self.b.sync()["ok"])
-        self.assertFalse((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
+            # A new turn appended: only the last piece is uploaded again.
+            with (proj / "1234abcd-0000.jsonl").open("a") as f:
+                f.write(self.session_line("one more turn"))
+            self.assertTrue(self.a.sync()["ok"])
+            pieces = [n for n in self.last_commit_files() if ".parts/" in n]
+            self.assertEqual(len(pieces), 1, pieces)
+            self.assertTrue(self.b.sync()["ok"])
+            self.assertEqual((self.b.project("Work/app") / "1234abcd-0000.jsonl").read_text(), body + self.session_line("one more turn"))
 
-    def test_a_session_too_big_even_packed_stays_out_and_the_rest_syncs(self):
+            # Nothing changed: no new commit.
+            count = lambda: subprocess.run(["git", "-C", str(self.hub), "rev-list", "--count", "memory"], capture_output=True, text=True).stdout
+            before = count()
+            self.assertTrue(self.a.sync()["ok"])
+            self.assertTrue(self.b.sync()["ok"])
+            self.assertEqual(count(), before)
+
+            # A session deleted on one machine leaves the hub.
+            (proj / "1234abcd-0000.jsonl").unlink()
+            self.assertTrue(self.a.sync()["ok"])
+            self.assertFalse(any("1234abcd-0000" in n for n in self.hub_names() if n.startswith("claude/")))
+            self.assertTrue(self.b.sync()["ok"])
+            self.assertFalse((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
+
+    def test_unchanged_files_are_not_read_or_copied_again(self):
         proj = self.a.project("Work/app")
         (proj / "memory").mkdir(parents=True)
-        (proj / "memory" / "MEMORY.md").write_text("- note\n")
-        (proj / "1234abcd-0000.jsonl").write_bytes(os.urandom(4096))  # random bytes do not shrink
-        with mock.patch.object(agent, "PACKED_LIMIT", 1024):
-            res = self.a.sync()
-        self.assertTrue(res["ok"])
-        self.assertEqual([p.split("/")[-1] for p in res["too_big"]], ["1234abcd-0000.jsonl"])
-        self.assertFalse(any("1234abcd-0000" in p for p in self.hub_tree() if p.startswith("claude/")))
-        self.assertTrue(any(p.endswith("memory/MEMORY.md") for p in self.hub_tree()))
+        for i in range(5):
+            (proj / "memory" / f"note{i}.md").write_text(f"note {i}\n")
+        self.assertTrue(self.a.sync()["ok"])
+        self.assertTrue(self.b.sync()["ok"])
 
-    def test_plain_sessions_from_an_old_agent_get_compressed(self):
+        (proj / "memory" / "note2.md").write_text("note 2, edited\n")
+        read = mock.Mock(wraps=agent.hub_bytes)
+        with mock.patch.object(agent, "hub_bytes", read):
+            self.assertTrue(self.a.sync()["ok"])
+        self.assertEqual([c.args[0].split("/")[-1] for c in read.call_args_list], ["note2.md"])
+
+        copied = mock.Mock(wraps=agent.read_hub)
+        with mock.patch.object(agent, "read_hub", copied):
+            self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual({c.args[0].split("/")[-1] for c in copied.call_args_list}, {"note2.md"})
+        self.assertEqual((self.b.project("Work/app") / "memory" / "note2.md").read_text(), "note 2, edited\n")
+
+    def test_a_sync_talks_to_the_hub_once_before_pushing(self):
+        self.a.write(".claude/CLAUDE.md", "rules\n")
+        self.assertTrue(self.a.sync()["ok"])
+        calls = []
+        real = agent.git
+
+        def spy(cfg, *args, **kw):
+            calls.append(args[0])
+            return real(cfg, *args, **kw)
+
+        self.a.write(".claude/CLAUDE.md", "rules, edited\n")
+        with mock.patch.object(agent, "git", spy):
+            self.assertTrue(self.a.sync()["ok"])
+        self.assertEqual([c for c in calls if c in ("fetch", "ls-remote", "push")], ["fetch", "push"])
+
+    def test_sessions_an_older_agent_stored_get_put_in_pieces(self):
+        import gzip
+
         proj = self.a.project("Work/app")
         proj.mkdir(parents=True)
-        (proj / "1234abcd-0000.jsonl").write_text(self.session_line("old"))
-        # What an agent before 1.4 pushed: the session plain.
+        (proj / "1234abcd-0000.jsonl").write_text(self.session_line("plain"))
+        (proj / "5678abcd-0000.jsonl").write_text(self.session_line("packed whole"))
+        # What older agents pushed: one session plain (before 1.4), one packed whole (1.4).
         with self.a.use(), mock.patch.object(agent, "is_session_file", lambda path: False):
             self.assertTrue(agent.do_sync(self.a.cfg())["ok"])
-        self.assertTrue(any(p.endswith("1234abcd-0000.jsonl") for p in self.hub_tree()))
+        hub_copy = self.root / "old"
+        subprocess.run(["git", "clone", "-q", "-b", "memory", str(self.hub), str(hub_copy)], check=True)
+        old = next(hub_copy.rglob("5678abcd-0000.jsonl"))
+        old.with_name(old.name + ".gz").write_bytes(gzip.compress(old.read_bytes()))
+        old.unlink()
+        g = lambda *cmd: subprocess.run(["git", "-C", str(hub_copy), *cmd], capture_output=True, text=True, check=True).stdout.strip()
+        g("add", "-A")
+        commit = g("-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", g("write-tree"), "-p", "HEAD", "-m", "1.4")
+        g("push", "-q", "origin", f"{commit}:refs/heads/memory")
 
-        # A new agent reads it, and packs it on its next sync.
         self.assertTrue(self.b.sync()["ok"])
-        self.assertEqual((self.b.project("Work/app") / "1234abcd-0000.jsonl").read_text(), self.session_line("old"))
-        tree = self.hub_tree()
-        self.assertTrue(any(p.endswith("1234abcd-0000.jsonl.gz") for p in tree))
-        self.assertFalse(any(p.endswith("1234abcd-0000.jsonl") for p in tree))
+        self.assertEqual((self.b.project("Work/app") / "1234abcd-0000.jsonl").read_text(), self.session_line("plain"))
+        self.assertEqual((self.b.project("Work/app") / "5678abcd-0000.jsonl").read_text(), self.session_line("packed whole"))
+        names = [n for n in self.hub_names() if n.startswith("claude/")]
+        self.assertTrue(all(".parts/" in n for n in names if "abcd-0000" in n), names)
+        self.assertEqual(self.hub_session("5678abcd-0000.jsonl").decode(), self.session_line("packed whole"))
+
+    def test_a_long_transcript_is_read_only_at_its_start_and_end(self):
+        t = self.root / "long.jsonl"
+        first = {"type": "user", "cwd": "/work/app", "gitBranch": "main", "message": {"content": "add dark mode"}}
+        filler = {"type": "assistant", "message": {"content": "z" * 1000}}
+        last = {"type": "assistant", "gitBranch": "feat/dark"}
+        t.write_text(json.dumps(first) + "\n" + (json.dumps(filler) + "\n") * 3000 + json.dumps(last) + "\n")
+        opened = mock.Mock(wraps=json.loads)
+        with mock.patch.object(agent.json, "loads", opened):
+            info = agent.read_transcript(t)
+        self.assertEqual((info["cwd"], info["title"], info["branch"]), ("/work/app", "add dark mode", "feat/dark"))
+        self.assertLess(opened.call_count, 1000)
+
+    def test_unchanged_pieces_are_checked_without_unpacking(self):
+        proj = self.a.project("Work/app")
+        proj.mkdir(parents=True)
+        body = self.session_line("w" * 100) * 500
+        (proj / "1234abcd-0000.jsonl").write_text(body)
+        with mock.patch.object(agent, "PART_SIZE", 8 * 1024):
+            self.assertTrue(self.a.sync()["ok"])
+            with (proj / "1234abcd-0000.jsonl").open("a") as f:
+                f.write(self.session_line("next"))
+            with mock.patch.object(agent, "unpack", wraps=agent.unpack) as unpacked:
+                self.assertTrue(self.a.sync()["ok"])
+            self.assertEqual(unpacked.call_count, 0)
+            self.assertEqual(self.hub_session("1234abcd-0000.jsonl").decode(), body + self.session_line("next"))
+
+    def test_the_hub_connection_is_shared_between_fetch_and_push(self):
+        short = tempfile.mkdtemp(dir="/tmp")
+        self.addCleanup(os.rmdir, short)
+        with self.a.use(), mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": short}):
+            ssh = agent.git_env({**self.a.cfg(), "key": "/k"})["GIT_SSH_COMMAND"]
+            self.assertIn("ControlMaster=auto", ssh)
+            self.assertIn("ControlPersist=60", ssh)
+            self.assertIn(f"ControlPath={short}/multiplex-ssh-%C", ssh)
+        # A path too long for a socket: no sharing, sync still works.
+        with self.a.use(), mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}):
+            ssh = agent.git_env({**self.a.cfg(), "key": "/k"})["GIT_SSH_COMMAND"]
+            self.assertNotIn("ControlMaster", ssh)
+
+    def test_history_shows_a_session_as_one_file_with_its_text(self):
+        proj = self.a.project("Work/app")
+        proj.mkdir(parents=True)
+        body = self.session_line("y" * 300) * 400
+        (proj / "1234abcd-0000.jsonl").write_text(body)
+        with mock.patch.object(agent, "PART_SIZE", 16 * 1024):
+            self.assertTrue(self.a.sync()["ok"])
+            with self.a.use():
+                versions = agent.cmd_history(self.a.cfg())["versions"]
+                paths = [f["path"] for f in versions[0]["files"] if f["path"].startswith("claude/")]
+                self.assertEqual(len(paths), 1)
+                self.assertTrue(paths[0].endswith("1234abcd-0000.jsonl"))
+                shown = agent.cmd_show(self.a.cfg(), versions[0]["rev"], paths[0])
+        self.assertTrue(shown["exists"])
+        self.assertEqual(shown["text"], body[: len(shown["text"])])
 
     def test_sync_off_does_nothing(self):
         self.a.claude.mkdir(parents=True)
