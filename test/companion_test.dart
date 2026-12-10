@@ -254,6 +254,14 @@ void main() {
       expect(batch.notices.single.title, 'Claude finished');
     });
 
+    test('a question or permission notice opens its AI, as a finished one does', () {
+      CompanionNotice of(String type, [String sid = 's1']) => CompanionNotice.fromJson({'title': 't', 'body': 'b', 'type': type, 'session_id': sid});
+      expect([for (final t in ['finished', 'question', 'permission', 'idle_prompt']) of(t).opensAi], [true, true, true, false]);
+      expect([for (final t in ['finished', 'question', 'permission']) of(t).asks], [false, true, true]);
+      // Without its session there is nothing to open.
+      expect(of('question', '').opensAi, isFalse);
+    });
+
     test('deny leaves out an empty message', () {
       expect(CompanionRequest.deny(), {'behavior': 'deny'});
       expect(CompanionRequest.deny(' no '), {'behavior': 'deny', 'message': 'no'});

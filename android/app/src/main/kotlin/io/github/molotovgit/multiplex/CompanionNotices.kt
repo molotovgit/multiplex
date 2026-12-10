@@ -39,6 +39,7 @@ object CompanionNotices {
     const val ACTION_OPEN_INBOX = "io.github.molotovgit.multiplex.OPEN_INBOX"
     const val ACTION_OPEN_AI = "io.github.molotovgit.multiplex.OPEN_AI"
     private const val FINISHED_CHANNEL_ID = "ai-finished"
+    private const val ASKS_CHANNEL_ID = "ai-asks"
     private const val FINISHED_ID = 10
 
     /** What a tap on a finished AI's notification hands the app. */
@@ -148,16 +149,26 @@ object CompanionNotices {
     }
 
     /**
-     * An AI finished its turn: its reply, one notification per session (a
-     * newer reply replaces it). A tap opens that AI in the app.
+     * An AI finished its turn (its reply), or waits on a choice in its
+     * terminal ([asks]: the question and its choices): one notification per
+     * session, a newer one replaces it. A tap opens that AI's terminal.
      */
     private fun finished(app: Context, args: Map<*, *>) {
         val tag = args["tag"] as? String ?: return
         val title = args["title"] as? String ?: ""
         val body = args["body"] as? String ?: ""
+        val asks = args["asks"] as? Boolean ?: false
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channel = NotificationChannel(FINISHED_CHANNEL_ID, "AI finished", NotificationManager.IMPORTANCE_DEFAULT)
-        channel.description = "When the AI on one of your computers finishes and waits for you. A tap opens it."
+        val channelId = if (asks) ASKS_CHANNEL_ID else FINISHED_CHANNEL_ID
+        val channel = if (asks) {
+            NotificationChannel(ASKS_CHANNEL_ID, "AI asks you", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "When the AI on one of your computers offers choices or wants a permission. A tap opens its terminal, where you pick."
+            }
+        } else {
+            NotificationChannel(FINISHED_CHANNEL_ID, "AI finished", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "When the AI on one of your computers finishes and waits for you. A tap opens it."
+            }
+        }
         manager.createNotificationChannel(channel)
         val intent = Intent(app, MainActivity::class.java)
             .setAction(ACTION_OPEN_AI)
@@ -166,7 +177,7 @@ object CompanionNotices {
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         for (field in AI_FIELDS) intent.putExtra(field, args[field] as? String ?: "")
         val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        fun base(text: String) = Notification.Builder(app, FINISHED_CHANNEL_ID)
+        fun base(text: String) = Notification.Builder(app, channelId)
             .setSmallIcon(R.drawable.ic_stat_connected)
             .setContentTitle(text)
             .setSubText(args["machine"] as? String ?: "")
@@ -176,10 +187,10 @@ object CompanionNotices {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_MESSAGE)
-            // On a locked screen only that it finished, unless the owner lets
-            // notifications show their content there.
+            // On a locked screen only that it finished or asks, unless the
+            // owner lets notifications show their content there.
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setPublicVersion(base("Your AI finished").setContentIntent(open).build())
+            .setPublicVersion(base(if (asks) "Your AI asks you" else "Your AI finished").setContentIntent(open).build())
             .build()
         try {
             manager.notify(tag, FINISHED_ID, notification)

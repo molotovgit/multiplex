@@ -278,13 +278,15 @@ class CompanionService extends ChangeNotifier {
 
   static const _notices = MethodChannel('multiplex/companion-notices');
 
-  /// A finished AI gets one notification per session, which opens that AI;
-  /// other heads-ups go out as a finished command's would.
+  /// An AI that finished or waits on a choice gets one notification per
+  /// session, which opens that AI's terminal; other heads-ups go out as a
+  /// finished command's would.
   static Future<void> _postOnPhone(CompanionNotice n) async {
     try {
-      if (n.finished) {
+      if (n.opensAi) {
         await _notices.invokeMethod<void>('finished', {
           'tag': '${n.hostId}/${n.sessionId}',
+          'asks': n.asks,
           'title': n.title,
           'machine': n.machine,
           'body': plainText(n.body),

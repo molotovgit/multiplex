@@ -179,7 +179,8 @@ class CompanionNotice {
   /// The paired computer it came from (set on the phone).
   final String hostId;
 
-  /// `finished` when an AI ended its turn; Claude's own notification types
+  /// `finished` when an AI ended its turn, `question` or `permission` when
+  /// it waits on a choice in its terminal; Claude's own notification types
   /// (`idle_prompt`, `permission_prompt`) otherwise.
   final String type;
   final String sessionId;
@@ -190,8 +191,12 @@ class CompanionNotice {
   /// The AI's tool id (`claude`, `codex`).
   final String agent;
 
-  /// An AI finished a turn, and the phone can open that AI.
-  bool get finished => type == 'finished' && sessionId.isNotEmpty;
+  /// About one AI session (it finished, or waits on a choice), and the
+  /// phone can open that AI's terminal.
+  bool get opensAi => const {'finished', 'question', 'permission'}.contains(type) && sessionId.isNotEmpty;
+
+  /// The AI waits on a choice in its terminal.
+  bool get asks => opensAi && type != 'finished';
 
   CompanionNotice withHost(String id) => CompanionNotice(
     title: title,

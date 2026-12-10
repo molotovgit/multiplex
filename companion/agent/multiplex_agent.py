@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -1525,10 +1525,12 @@ def our_hooks(cfg: dict) -> dict:
         "PreToolUse": [
             {
                 "matcher": "AskUserQuestion",
-                "hooks": [{"type": "command", "command": hook_command("ask"), "timeout": 600}],
+                "hooks": [{"type": "command", "command": hook_command("ask"), "timeout": 15}],
             }
         ],
-        "PermissionRequest": [{"hooks": [{"type": "command", "command": hook_command("permission"), "timeout": 600}]}],
+        # Picked in the terminal: back to working.
+        "PostToolUse": [{"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": hook_command("answered"), "timeout": 10}]}],
+        "PermissionRequest": [{"hooks": [{"type": "command", "command": hook_command("permission"), "timeout": 15}]}],
         "Notification": [
             {
                 "matcher": "idle_prompt|agent_needs_input|elicitation_dialog",
@@ -1977,20 +1979,34 @@ def finished_path() -> Path:
     return state_dir() / "finished.json"
 
 
-def finished(cfg: dict, tool: str, session_id: str, cwd: str, reply: str) -> None:
-    # Short, project first: a phone cuts a long title off at its end.
+def ai_notice(cfg: dict, tool: str, session_id: str, cwd: str, what: str, body: str, kind: str) -> None:
+    """A notice about one AI session: tapping it on the phone opens that
+    session's terminal. The title is short and project first: a phone cuts
+    a long title off at its end."""
     name = {"claude": "Claude"}.get(tool) or (TOOLS[tool].label if tool in TOOLS else tool)
     project = os.path.basename(cwd.rstrip("/")) if cwd else ""
     notice(
         cfg,
-        (f"{project} · " if project else "") + f"{name} finished",
-        clip(reply, FINISHED_CHARS),
+        (f"{project} · " if project else "") + f"{name} {what}",
+        body,
         agent=tool,
-        type="finished",
+        type=kind,
         session_id=session_id,
         cwd=portable_path(cwd) if cwd else "",
         project=project,
     )
+    remember_notice(("" if kind == "finished" else "ask:") + session_id)
+
+
+def finished(cfg: dict, tool: str, session_id: str, cwd: str, reply: str) -> None:
+    ai_notice(cfg, tool, session_id, cwd, "finished", clip(reply, FINISHED_CHARS), "finished")
+
+
+def remember_notice(key: str) -> None:
+    """Notes when a notice for [key] went out (a session id once finished,
+    "ask:" and the id once it asked), so Claude's own notice about the same
+    moment is not sent as well."""
+    session_id = key.split(":", 1)[-1]
     if session_id:
         seen = {}
         with contextlib.suppress(OSError, ValueError):
@@ -2000,7 +2016,7 @@ def finished(cfg: dict, tool: str, session_id: str, cwd: str, reply: str) -> Non
         with contextlib.suppress(OSError):
             now = time.time()
             seen = {k: v for k, v in seen.items() if now - v < 600}
-            seen[session_id] = now
+            seen[key] = now
             write_atomic(finished_path(), json.dumps(seen))
 
 
@@ -2049,67 +2065,39 @@ def describe_tool(tool: str, data: dict) -> str:
     return short(json.dumps(data), 400)
 
 
-def hook_ask(cfg: dict, event: dict) -> dict | None:
-    data = event.get("tool_input") or {}
-    questions = data.get("questions") or []
+def question_text(questions: list) -> str:
+    """Claude's questions with their choices, for a notice."""
+    parts = []
+    for q in questions:
+        if not isinstance(q, dict):
+            continue
+        lines = [str(q.get("question", "")).strip()]
+        lines += [f"• {o.get('label', '')}" for o in q.get("options") or [] if isinstance(o, dict) and o.get("label")]
+        parts.append("\n".join(line for line in lines if line))
+    return clip("\n\n".join(p for p in parts if p), FINISHED_CHARS)
+
+
+def hook_ask(cfg: dict, event: dict) -> None:
+    """Claude asks something with choices: the phone hears of it, and the
+    choices stay in the terminal, where they are picked (tapping the notice
+    opens that terminal on the phone). Never holds Claude up."""
+    questions = (event.get("tool_input") or {}).get("questions") or []
     if not questions or not relay_active(cfg):
         return None
-    req = new_request(
-        cfg,
-        "question",
-        session_id=event.get("session_id", ""),
-        cwd=portable_path(event.get("cwd", "")),
-        questions=questions,
-    )
-    answer = wait_answer(cfg, req["id"])
-    if not answer or answer.get("skip"):
-        return None
-    given = answer.get("answers") or {}
-    answers = {}
-    for q in questions:
-        text = q.get("question", "")
-        value = given.get(text)
-        if isinstance(value, list):
-            value = ", ".join(str(v) for v in value)
-        if value:
-            answers[text] = str(value)
-    if not answers:
-        return None
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
-            "updatedInput": {**data, "answers": answers},
-        }
-    }
+    ai_notice(cfg, "claude", str(event.get("session_id") or ""), str(event.get("cwd") or ""), "asks you", question_text(questions), "question")
+    return None
 
 
-def hook_permission(cfg: dict, event: dict) -> dict | None:
+def hook_permission(cfg: dict, event: dict) -> None:
+    """Claude wants a permission: the same as a question, the terminal asks."""
     if not relay_active(cfg):
         return None
     tool = event.get("tool_name", "")
     data = event.get("tool_input") or {}
-    req = new_request(
-        cfg,
-        "permission",
-        session_id=event.get("session_id", ""),
-        cwd=portable_path(event.get("cwd", "")),
-        tool=tool,
-        detail=describe_tool(tool, data),
-        description=str(data.get("description", "")),
-    )
-    answer = wait_answer(cfg, req["id"])
-    if not answer or answer.get("skip"):
-        return None
-    if answer.get("behavior") == "allow":
-        decision = {"behavior": "allow"}
-    else:
-        decision = {
-            "behavior": "deny",
-            "message": answer.get("message") or "Not allowed from the phone.",
-            "interrupt": bool(answer.get("interrupt")),
-        }
-    return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}
+    lines = [str(data.get("description") or "").strip(), f"{tool}: {short(describe_tool(tool, data), 600)}"]
+    body = "\n".join(line for line in lines if line)
+    ai_notice(cfg, "claude", str(event.get("session_id") or ""), str(event.get("cwd") or ""), "needs permission", body, "permission")
+    return None
 
 
 def sudo_command() -> str:
@@ -2186,15 +2174,17 @@ def hook_event(cfg: dict, name: str) -> int:
             do_sync(cfg, push=True, wait=False)
     elif name in ("ask", "permission"):
         live("claude", "asking", session_id=sid, cwd=cwd)
-        result = hook_ask(cfg, event) if name == "ask" else hook_permission(cfg, event)
-        if result:  # answered from the phone: Claude carries on
-            live("claude", "answered", session_id=sid, cwd=cwd)
+        hook_ask(cfg, event) if name == "ask" else hook_permission(cfg, event)
+    elif name == "answered":
+        live("claude", "answered", session_id=sid, cwd=cwd)
     elif name == "notify":
         # idle_prompt: Claude waits for the next prompt; the others want an answer.
         idle = event.get("notification_type") == "idle_prompt"
         live("claude", "idle" if idle else "asking", session_id=sid, cwd=cwd)
         if idle and recently_finished(sid):
             return 0  # the "finished" notice already said so
+        if not idle and recently_finished("ask:" + sid, within=120):
+            return 0  # the question's own notice already said so
         notice(
             cfg,
             event.get("title") or f"Claude on {cfg.get('machine')}",
@@ -3372,7 +3362,7 @@ def main(argv: list[str] | None = None) -> int:
     sy = sub.add_parser("sync")
     sy.add_argument("--no-push", action="store_true")
     h = sub.add_parser("hook")
-    h.add_argument("event", choices=("session-start", "prompt", "stop", "ask", "permission", "notify"))
+    h.add_argument("event", choices=("session-start", "prompt", "stop", "ask", "permission", "answered", "notify"))
     a = sub.add_parser("askpass")
     a.add_argument("prompt", nargs="?", default="Password:")
     a.add_argument("--ready", action="store_true", help="exit 0 if the phone can approve sudo now")

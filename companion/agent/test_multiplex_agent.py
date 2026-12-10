@@ -514,30 +514,47 @@ class RelayTest(Base):
         t.join()
         return result
 
-    def test_a_question_is_answered_from_the_phone(self):
+    def watched(self):
+        agent.state_dir().mkdir(parents=True, exist_ok=True)
+        agent.heartbeat_path().touch()
+
+    def test_a_question_stays_in_the_terminal_and_the_phone_hears(self):
         with self.a.use():
+            self.watched()
             q = {
                 "question": "Which database?",
                 "header": "DB",
                 "multiSelect": False,
                 "options": [{"label": "Postgres", "description": ""}, {"label": "SQLite", "description": ""}],
             }
-            event = {"session_id": "s1", "cwd": str(self.a.home), "tool_input": {"questions": [q]}}
-            r = self.run_hook(agent.hook_ask, event, {"answers": {"Which database?": "SQLite"}})
-            self.assertEqual(r["request"]["questions"][0]["question"], "Which database?")
-            out = r["out"]["hookSpecificOutput"]
-            self.assertEqual(out["permissionDecision"], "allow")
-            self.assertEqual(out["updatedInput"]["answers"], {"Which database?": "SQLite"})
-            self.assertEqual(out["updatedInput"]["questions"], [q])
-            self.assertEqual(list(agent.inbox_dir().iterdir()), [])
+            cwd = str(self.a.home / "Work" / "app")
+            event = {"session_id": "s1", "cwd": cwd, "tool_input": {"questions": [q]}}
+            start = time.time()
+            # Nothing comes back: Claude shows its choices at once.
+            self.assertIsNone(agent.hook_ask(self.a.cfg(), event))
+            self.assertLess(time.time() - start, 2)
+            [n] = agent.inbox_items()
+            self.assertEqual(n["kind"], "notice")
+            self.assertEqual(n["title"], "app · Claude asks you")
+            self.assertEqual(n["body"], "Which database?\n• Postgres\n• SQLite")
+            self.assertEqual((n["type"], n["session_id"], n["agent"], n["cwd"]), ("question", "s1", "claude", "~/Work/app"))
 
-    def test_a_permission_is_denied_from_the_phone(self):
+    def test_a_permission_stays_in_the_terminal_and_the_phone_hears(self):
         with self.a.use():
-            event = {"tool_name": "Bash", "tool_input": {"command": "rm -rf build", "description": "clean"}}
-            r = self.run_hook(agent.hook_permission, event, {"behavior": "deny", "message": "not now"})
-            self.assertEqual(r["request"]["detail"], "rm -rf build")
-            decision = r["out"]["hookSpecificOutput"]["decision"]
-            self.assertEqual(decision, {"behavior": "deny", "message": "not now", "interrupt": False})
+            self.watched()
+            event = {"session_id": "s2", "cwd": str(self.a.home), "tool_name": "Bash", "tool_input": {"command": "rm -rf build", "description": "clean"}}
+            self.assertIsNone(agent.hook_permission(self.a.cfg(), event))
+            [n] = agent.inbox_items()
+            self.assertEqual((n["type"], n["body"]), ("permission", "clean\nBash: rm -rf build"))
+            self.assertTrue(n["title"].endswith("Claude needs permission"))
+
+    def test_claudes_own_notice_about_the_same_question_is_not_sent_again(self):
+        with self.a.use():
+            self.watched()
+            q = {"question": "Go?", "options": [{"label": "Yes"}]}
+            agent.hook_ask(self.a.cfg(), {"session_id": "s3", "cwd": "/tmp/x", "tool_input": {"questions": [q]}})
+            self.assertTrue(agent.recently_finished("ask:s3", within=120))
+            self.assertFalse(agent.recently_finished("s3"))
 
     def test_no_phone_means_the_terminal_asks(self):
         with self.a.use():
