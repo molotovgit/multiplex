@@ -33,6 +33,18 @@ sealed class IncomingAction {
         return id is String && id.isNotEmpty && what is String && GoAction.places.contains(what) ? GoAction(id, what) : null;
       case 'inbox':
         return const OpenInboxAction();
+      case 'ai':
+        String field(String key) => raw[key] is String ? raw[key] as String : '';
+        final (host, session) = (field('hostId'), field('sessionId'));
+        if (host.isEmpty || session.isEmpty) return null;
+        return OpenAiAction(
+          hostId: host,
+          sessionId: session,
+          agent: field('agent'),
+          cwd: field('cwd'),
+          title: field('title'),
+          reply: field('body'),
+        );
     }
     return null;
   }
@@ -81,6 +93,29 @@ class ShareFailedAction extends IncomingAction {
 /// Show what the AI waits for (the companion inbox).
 class OpenInboxAction extends IncomingAction {
   const OpenInboxAction();
+}
+
+/// Open the AI whose "finished" notification was tapped.
+class OpenAiAction extends IncomingAction {
+  const OpenAiAction({
+    required this.hostId,
+    required this.sessionId,
+    this.agent = '',
+    this.cwd = '',
+    this.title = '',
+    this.reply = '',
+  });
+
+  final String hostId;
+  final String sessionId;
+
+  /// The AI's tool id (`claude`, `codex`).
+  final String agent;
+  final String cwd;
+
+  /// The notification's title and the reply it showed.
+  final String title;
+  final String reply;
 }
 
 class SharedFile {

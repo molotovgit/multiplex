@@ -274,7 +274,7 @@ void main() {
     CompanionService service() => CompanionService(
       store,
       sessions,
-      notify: (title, body) async => notices.add('$title: $body'),
+      notify: (n) async => notices.add('${n.title}: ${plainText(n.body)}'),
       retryDelay: Duration.zero,
       pollGap: const Duration(milliseconds: 5),
     );

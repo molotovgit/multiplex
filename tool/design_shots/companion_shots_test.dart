@@ -23,6 +23,7 @@ import 'package:multiplex/companion/memory_history.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
+import 'package:multiplex/platform/incoming_actions.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/keys.dart';
 import 'package:multiplex/src/rust/api/ssh.dart';
@@ -31,6 +32,7 @@ import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
 import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
+import 'package:multiplex/ui/companion/finished_ai_screen.dart';
 import 'package:multiplex/ui/companion/github_sign_in_dialog.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
@@ -344,7 +346,7 @@ void main() {
     }
     store.updateCompanion(const CompanionSettings(onboarded: true).withMachine('h1'));
     sessions = SessionManager(store);
-    companion = CompanionService(store, sessions, notify: (_, _) async {}, pollGap: Duration.zero);
+    companion = CompanionService(store, sessions, notify: (_) async {}, pollGap: Duration.zero);
   });
 
   tearDown(() => companion.dispose());
@@ -651,6 +653,27 @@ void main() {
         toolLabel: 'Claude Code',
       ),
       act: () => tester.enterText(find.byType(TextField), 'Yes, open the PR against main'),
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a tapped "finished" notification', (tester) async {
+    await shot(
+      tester,
+      'c42-ai-finished',
+      FinishedAiScreen(
+        host: store.host('h1')!,
+        action: const OpenAiAction(
+          hostId: 'h1',
+          sessionId: 'not-running',
+          agent: 'claude',
+          cwd: '~/Work/app',
+          title: 'app · Claude finished',
+          reply: 'All 12 tests pass, and the PR is open.\n\nWhat changed:\n• The login form keeps its email after an error.\n• The session cookie lasts 30 days.\n\nWant me to merge it once CI is green?',
+        ),
+        connect: (_, h) async => LiveSession(id: 'c', host: h, ssh: _Linked('192.168.1.20')),
+        agentFor: (_) => CompanionAgent(_omarchy),
+      ),
     );
     await tester.pumpWidget(const SizedBox());
   });

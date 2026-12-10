@@ -13,6 +13,7 @@ import '../computers/computer_screen.dart';
 import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
 import '../terminal/terminal_screen.dart';
+import 'ai_message_box.dart';
 import 'inbox_sheet.dart';
 
 /// Whether a polling screen should ask again: it is the top screen and the
@@ -332,7 +333,6 @@ class _LiveSessionScreenState extends State<LiveSessionScreen> {
   @override
   void initState() {
     super.initState();
-    _box.addListener(() => setState(() {}));
     _refresh();
     _timer = Timer.periodic(widget.every, (_) {
       if (_loading == null && !_ended && _onScreen(context)) _refresh();
@@ -474,32 +474,18 @@ class _LiveSessionScreenState extends State<LiveSessionScreen> {
               ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _box,
-                        minLines: 1,
-                        maxLines: 5,
-                        enabled: !_ended,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: InputDecoration(
-                          hintText: switch (_ai.state) {
-                            _ when _ended => 'Ended',
-                            RunningState.waiting => 'Message ${widget.toolLabel}',
-                            RunningState.working => 'You can send when it is done',
-                            RunningState.asking => 'Answer its question first',
-                          },
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _canSend && _box.text.trim().isNotEmpty ? _send : null,
-                      child: Text(_sending ? 'Sending…' : 'Send'),
-                    ),
-                  ],
+                child: AiMessageBox(
+                  controller: _box,
+                  enabled: !_ended,
+                  ready: _canSend,
+                  sending: _sending,
+                  onSend: (_) => _send(),
+                  hint: switch (_ai.state) {
+                    _ when _ended => 'Ended',
+                    RunningState.waiting => 'Message ${widget.toolLabel}',
+                    RunningState.working => 'You can send when it is done',
+                    RunningState.asking => 'Answer its question first',
+                  },
                 ),
               ),
             ],

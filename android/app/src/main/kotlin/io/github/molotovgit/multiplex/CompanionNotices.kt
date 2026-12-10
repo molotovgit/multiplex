@@ -37,6 +37,12 @@ object CompanionNotices {
     private const val ID = 9
     const val ACTION_ANSWER = "io.github.molotovgit.multiplex.COMPANION_ANSWER"
     const val ACTION_OPEN_INBOX = "io.github.molotovgit.multiplex.OPEN_INBOX"
+    const val ACTION_OPEN_AI = "io.github.molotovgit.multiplex.OPEN_AI"
+    private const val FINISHED_CHANNEL_ID = "ai-finished"
+    private const val FINISHED_ID = 10
+
+    /** What a tap on a finished AI's notification hands the app. */
+    val AI_FIELDS = listOf("hostId", "sessionId", "agent", "cwd", "title", "body")
     const val KEY_REPLY = "reply"
     private val FIELDS = listOf("tag", "requestId", "hostId", "version", "key")
 
@@ -48,6 +54,7 @@ object CompanionNotices {
             setMethodCallHandler { call, result ->
                 when (call.method) {
                     "post" -> post(app, call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
+                    "finished" -> finished(app, call.arguments as? Map<*, *> ?: emptyMap<String, Any>())
                     "note" -> note(app, call.argument<String>("tag") ?: "", call.argument<String>("title") ?: "", call.argument<String>("body") ?: "")
                     "withdraw" -> manager(app).cancel(call.argument<String>("tag") ?: "", ID)
                     "clear" -> clear(app)
@@ -138,6 +145,47 @@ object CompanionNotices {
             builder.addAction(made.build())
         }
         show(app, tag, builder.build())
+    }
+
+    /**
+     * An AI finished its turn: its reply, one notification per session (a
+     * newer reply replaces it). A tap opens that AI in the app.
+     */
+    private fun finished(app: Context, args: Map<*, *>) {
+        val tag = args["tag"] as? String ?: return
+        val title = args["title"] as? String ?: ""
+        val body = args["body"] as? String ?: ""
+        val manager = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(FINISHED_CHANNEL_ID, "AI finished", NotificationManager.IMPORTANCE_DEFAULT)
+        channel.description = "When the AI on one of your computers finishes and waits for you. A tap opens it."
+        manager.createNotificationChannel(channel)
+        val intent = Intent(app, MainActivity::class.java)
+            .setAction(ACTION_OPEN_AI)
+            .setData(Uri.parse("multiplex-ai://open/" + Uri.encode(tag)))
+            .putExtra(ConnectToken.EXTRA, ConnectToken.get(app))
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        for (field in AI_FIELDS) intent.putExtra(field, args[field] as? String ?: "")
+        val open = PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun base(text: String) = Notification.Builder(app, FINISHED_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_connected)
+            .setContentTitle(text)
+            .setSubText(args["machine"] as? String ?: "")
+        val notification = base(title)
+            .setContentText(body.lineSequence().firstOrNull { it.isNotBlank() } ?: "")
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            // On a locked screen only that it finished, unless the owner lets
+            // notifications show their content there.
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setPublicVersion(base("Your AI finished").setContentIntent(open).build())
+            .build()
+        try {
+            manager.notify(tag, FINISHED_ID, notification)
+        } catch (e: SecurityException) {
+            // Notifications are turned off for the app.
+        }
     }
 
     /** A plain notification under [tag]: no buttons, a tap opens the inbox. */

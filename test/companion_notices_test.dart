@@ -88,8 +88,9 @@ void main() {
   test('a notification shows plain words, not Markdown marks', () {
     expect(
       plainText('I removed the **Flag** column from `results.dart`.\n## Next\n- see [the PR](https://x.y/1)'),
-      'I removed the Flag column from results.dart.\nNext\nsee the PR',
+      'I removed the Flag column from results.dart.\nNext\n• see the PR',
     );
+    expect(plainText('Two things:\n\n\n\n- one\n  * two\n\nDone.'), 'Two things:\n\n• one\n  • two\n\nDone.');
     expect(plainText('2 * 3 is six'), '2 * 3 is six');
   });
 
@@ -241,7 +242,7 @@ void main() {
       companion = CompanionService(
         store,
         SessionManager(store),
-        notify: (_, _) async {},
+        notify: (_) async {},
         retryDelay: Duration.zero,
         pollGap: const Duration(milliseconds: 5),
       );

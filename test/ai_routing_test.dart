@@ -93,7 +93,7 @@ void main() {
     store.saveHost(_desk);
     store.updateCompanion(store.companion.copyWith(onboarded: true, machines: [if (hasCompanion) _desk.id]));
     sessions = _Connected(store);
-    companion = CompanionService(store, sessions, notify: (_, _) async {});
+    companion = CompanionService(store, sessions, notify: (_) async {});
     incoming = _Incoming();
     await tester.pumpWidget(
       AppScope(

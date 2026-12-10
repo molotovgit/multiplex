@@ -85,7 +85,7 @@ void main() {
     final service = CompanionService(
       store,
       SessionManager(store),
-      notify: (title, body) async => posted.add(title),
+      notify: (n) async => posted.add(n.title),
       pollGap: Duration.zero,
     );
     final unlock = FakeUnlock();

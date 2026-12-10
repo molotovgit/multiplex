@@ -14,6 +14,8 @@ import java.io.File
  *   only with this install's [ConnectToken];
  * - files shared from another app (upload them to a server);
  * - a tap on a companion request's notification (open the inbox);
+ * - a tap on a finished AI's notification (open that AI), accepted only
+ *   with this install's [ConnectToken];
  * - an app shortcut (straight to a thing on a computer), accepted only
  *   with this install's [ConnectToken] as well.
  *
@@ -34,6 +36,7 @@ class IncomingIntents(private val context: Context, private val onChanged: () ->
             add(mapOf("type" to "inbox"))
             true
         }
+        CompanionNotices.ACTION_OPEN_AI -> readAi(intent)
         ShareTargets.ACTION_GO -> readGo(intent)
         Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> readShare(intent)
         else -> false
@@ -54,6 +57,15 @@ class IncomingIntents(private val context: Context, private val onChanged: () ->
         if (data.scheme != "multiplex" || data.host != "connect") return false
         val hostId = data.lastPathSegment ?: return false
         add(mapOf("type" to "connect", "hostId" to hostId))
+        return true
+    }
+
+    /** A finished AI's notification: open that AI. Only from our own notification. */
+    private fun readAi(intent: Intent): Boolean {
+        if (!ConnectToken.matches(context, intent.getStringExtra(ConnectToken.EXTRA))) return false
+        val fields = CompanionNotices.AI_FIELDS.associateWith { intent.getStringExtra(it) ?: "" }
+        if (fields["hostId"].isNullOrEmpty() || fields["sessionId"].isNullOrEmpty()) return false
+        add(mapOf<String, Any>("type" to "ai") + fields)
         return true
     }
 

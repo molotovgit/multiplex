@@ -9,6 +9,7 @@ import '../../companion/live_sessions.dart';
 import '../../data/models.dart';
 import '../common/widgets.dart';
 import '../settings/settings_widgets.dart';
+import 'ai_message_box.dart';
 import 'live_sessions_screen.dart';
 import 'memory_history_screen.dart';
 import 'root_password_dialog.dart';
@@ -388,22 +389,15 @@ class _CompanionPanelState extends State<CompanionPanel> {
       ),
     Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-      child: TextField(
+      // The same box as a running AI's: a new prompt opens a terminal there.
+      child: AiMessageBox(
         controller: _prompt,
-        decoration: InputDecoration(
-          labelText: 'Ask the computer\'s agent',
-          hintText: 'Opens a terminal there with this prompt',
-          suffixIcon: IconButton(
-            tooltip: 'Start',
-            icon: const Icon(Icons.send),
-            onPressed: () {
-              final prompt = _prompt.text.trim();
-              if (prompt.isEmpty) return;
-              _prompt.clear();
-              _desktop('agent', prompt, null, 'Started on the computer');
-            },
-          ),
-        ),
+        hint: 'Ask the computer\'s AI something new',
+        sendLabel: 'Start',
+        onSend: (prompt) {
+          _prompt.clear();
+          _desktop('agent', prompt, null, 'Started on the computer');
+        },
       ),
     ),
   ];

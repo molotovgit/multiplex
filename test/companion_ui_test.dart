@@ -79,7 +79,7 @@ class _Computer {
 
 /// Counts how often the settings were handed to the computers.
 class _Pushing extends CompanionService {
-  _Pushing(super.store, super.sessions) : super(notify: (_, _) async {}, retryDelay: Duration.zero, pollGap: Duration.zero);
+  _Pushing(super.store, super.sessions) : super(notify: (_) async {}, retryDelay: Duration.zero, pollGap: Duration.zero);
 
   int pushed = 0;
 
@@ -98,7 +98,7 @@ void main() {
   setUp(() async {
     store = await VaultStore.open(MemoryBackend());
     sessions = SessionManager(store);
-    companion = CompanionService(store, sessions, notify: (_, _) async {}, retryDelay: Duration.zero, pollGap: Duration.zero);
+    companion = CompanionService(store, sessions, notify: (_) async {}, retryDelay: Duration.zero, pollGap: Duration.zero);
   });
 
   tearDown(() => companion.dispose());
@@ -398,6 +398,7 @@ void main() {
       expect(find.text('Tokyo Night'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), 'tidy my downloads');
+      await tester.pump();
       await tester.tap(find.byTooltip('Start'));
       await tester.pumpAndSettle();
       expect(log.last, endsWith("desktop 'agent' 'tidy my downloads'"));

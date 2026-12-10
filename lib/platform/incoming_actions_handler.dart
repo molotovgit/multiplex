@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app/app_scope.dart';
 import '../companion/companion_scope.dart';
 import '../ui/common/widgets.dart';
+import '../ui/companion/finished_ai_screen.dart';
 import '../ui/companion/inbox_sheet.dart';
 import '../ui/companion/live_sessions_screen.dart';
 import '../ui/computers/computer_screen.dart';
@@ -81,6 +82,13 @@ class _IncomingActionsHandlerState extends State<IncomingActionsHandler> {
           default:
             await HostConnector.openTerminal(context, host);
         }
+      case final OpenAiAction ai:
+        final host = AppScope.store(context).host(ai.hostId);
+        if (host == null) {
+          Toast.show(context, 'That computer is no longer paired with this phone.');
+          return;
+        }
+        await FinishedAiScreen.open(context, host, ai);
       case OpenInboxAction():
         // As the pill does: with app lock on, the sheet asks for the owner first.
         if (CompanionScope.read(context) != null) await InboxSheet.open(context);

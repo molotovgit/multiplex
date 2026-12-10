@@ -11,7 +11,7 @@ import 'companion_requests.dart';
 import 'companion_settings.dart';
 
 /// Posts a phone notification.
-typedef PostNotice = Future<void> Function(String title, String body);
+typedef PostNotice = Future<void> Function(CompanionNotice notice);
 
 /// The Omarchy companion while the app runs: watches every connected
 /// computer that has the agent for Claude's questions, sets computers up,
@@ -188,7 +188,7 @@ class CompanionService extends ChangeNotifier {
     // Each waiting request gets its own notification, with answer buttons,
     // from CompanionNotices; only the computer's heads-ups are posted here.
     for (final n in batch.notices) {
-      _notify(n.title, plainText(n.body));
+      _notify(n.withHost(w.hostId));
     }
     if (changed) notifyListeners();
   }
@@ -276,9 +276,26 @@ class CompanionService extends ChangeNotifier {
     }
   }
 
-  static Future<void> _postOnPhone(String title, String body) async {
+  static const _notices = MethodChannel('multiplex/companion-notices');
+
+  /// A finished AI gets one notification per session, which opens that AI;
+  /// other heads-ups go out as a finished command's would.
+  static Future<void> _postOnPhone(CompanionNotice n) async {
     try {
-      await _channel.invokeMethod<void>('notifyDone', {'title': title, 'body': body});
+      if (n.finished) {
+        await _notices.invokeMethod<void>('finished', {
+          'tag': '${n.hostId}/${n.sessionId}',
+          'title': n.title,
+          'machine': n.machine,
+          'body': plainText(n.body),
+          'hostId': n.hostId,
+          'sessionId': n.sessionId,
+          'agent': n.agent,
+          'cwd': n.cwd,
+        });
+      } else {
+        await _channel.invokeMethod<void>('notifyDone', {'title': n.title, 'body': plainText(n.body)});
+      }
     } on MissingPluginException {
       // Desktop and test builds have no handler.
     } on PlatformException {

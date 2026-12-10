@@ -10,6 +10,7 @@ import '../../companion/companion_requests.dart';
 import '../../companion/companion_scope.dart';
 import '../../companion/companion_service.dart';
 import '../common/widgets.dart';
+import 'ai_message_box.dart';
 import 'root_password_dialog.dart';
 
 /// Claude's open questions, permission prompts and root requests from every
@@ -244,12 +245,13 @@ class _RequestCardState extends State<RequestCard> {
                     if (!set.remove(o.label)) set.add(o.label);
                   }),
           ),
-        TextField(
+        const SizedBox(height: 4),
+        AiMessageBox(
           controller: _other(q.question),
           enabled: !_sending,
-          decoration: const InputDecoration(labelText: 'Or write your own answer'),
-          minLines: 1,
-          maxLines: 4,
+          hint: 'Or write your own answer',
+          // One question: what is typed is the whole answer, and goes at once.
+          onSend: _request.questions.length == 1 ? (typed) => _send(CompanionRequest.answers({q.question: typed})) : null,
         ),
         const SizedBox(height: 16),
       ],
@@ -277,10 +279,12 @@ class _RequestCardState extends State<RequestCard> {
     const SizedBox(height: 8),
     _code(_request.detail, colors),
     const SizedBox(height: 8),
-    TextField(
+    AiMessageBox(
       controller: _reason,
       enabled: !_sending,
-      decoration: const InputDecoration(labelText: 'Reason or instructions, if you deny'),
+      hint: 'Or deny, and say what to do instead',
+      sendLabel: 'Deny with this',
+      onSend: (typed) => _send(CompanionRequest.deny(typed)),
     ),
     const SizedBox(height: 12),
     OverflowBar(

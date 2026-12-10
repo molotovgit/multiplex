@@ -134,21 +134,75 @@ class CompanionRequest {
   static Map<String, dynamic> password(String password) => {'password': password};
 }
 
-/// A heads-up from a computer, such as "Claude finished".
 /// [text] without its Markdown marks, for a notification, which shows
-/// them literally: `**bold**`, `` `code` ``, `[link](url)`, headings and
-/// list bullets become plain words.
+/// them literally: `**bold**`, `` `code` ``, `[link](url)` and headings
+/// become plain words, list bullets "•". Its lines stay as they were.
 String plainText(String text) => text
+    .replaceAll('\r\n', '\n')
     .replaceAllMapped(RegExp(r'\[([^\]]*)\]\([^)]*\)'), (m) => m[1]!)
     .replaceAll(RegExp(r'\*\*|__|`'), '')
-    .replaceAll(RegExp(r'^[ \t]*(#{1,6}|[-*+])[ \t]+', multiLine: true), '');
+    .replaceAll(RegExp(r'^[ \t]*#{1,6}[ \t]+', multiLine: true), '')
+    .replaceAllMapped(RegExp(r'^([ \t]*)[-*+][ \t]+', multiLine: true), (m) => '${m[1]}• ')
+    .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+    .trim();
 
+/// A heads-up from a computer, such as "Claude finished".
 class CompanionNotice {
-  const CompanionNotice({required this.title, required this.body, required this.machine});
+  const CompanionNotice({
+    required this.title,
+    required this.body,
+    required this.machine,
+    this.hostId = '',
+    this.type = '',
+    this.sessionId = '',
+    this.cwd = '',
+    this.agent = '',
+  });
+
+  factory CompanionNotice.fromJson(Map<String, dynamic> j) {
+    String field(String key) => j[key] is String ? j[key] as String : '';
+    return CompanionNotice(
+      title: field('title'),
+      body: field('body'),
+      machine: field('machine'),
+      type: field('type'),
+      sessionId: field('session_id'),
+      cwd: field('cwd'),
+      agent: field('agent'),
+    );
+  }
 
   final String title;
   final String body;
   final String machine;
+
+  /// The paired computer it came from (set on the phone).
+  final String hostId;
+
+  /// `finished` when an AI ended its turn; Claude's own notification types
+  /// (`idle_prompt`, `permission_prompt`) otherwise.
+  final String type;
+  final String sessionId;
+
+  /// Where the AI works, as the computer writes it (`~/Work/app`).
+  final String cwd;
+
+  /// The AI's tool id (`claude`, `codex`).
+  final String agent;
+
+  /// An AI finished a turn, and the phone can open that AI.
+  bool get finished => type == 'finished' && sessionId.isNotEmpty;
+
+  CompanionNotice withHost(String id) => CompanionNotice(
+    title: title,
+    body: body,
+    machine: machine,
+    hostId: id,
+    type: type,
+    sessionId: sessionId,
+    cwd: cwd,
+    agent: agent,
+  );
 }
 
 /// One answer of `inbox wait`.
@@ -165,12 +219,7 @@ class InboxBatch {
     ],
     [
       for (final n in (j['notices'] as List? ?? const []))
-        if (n is Map)
-          CompanionNotice(
-            title: n['title'] as String? ?? '',
-            body: n['body'] as String? ?? '',
-            machine: n['machine'] as String? ?? '',
-          ),
+        if (n is Map) CompanionNotice.fromJson(n.cast<String, dynamic>()),
     ],
   );
 }
