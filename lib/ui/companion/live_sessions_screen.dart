@@ -13,8 +13,7 @@ import '../computers/computer_screen.dart';
 import '../hosts/host_connector.dart';
 import '../settings/settings_widgets.dart';
 import '../terminal/terminal_screen.dart';
-import 'ai_message_box.dart';
-import 'inbox_sheet.dart';
+import 'ai_terminal.dart';
 
 /// Whether a polling screen should ask again: it is the top screen and the
 /// app is in front.
@@ -26,7 +25,7 @@ bool _onScreen(BuildContext context) {
 }
 
 /// The AI sessions running in tmux on one computer, refreshed while open.
-/// Each opens [LiveSessionScreen], where it can be followed and messaged.
+/// Tapping one shows it in a terminal on that computer, as Continue work does.
 class LiveSessionsScreen extends StatefulWidget {
   const LiveSessionsScreen({
     super.key,
@@ -34,6 +33,7 @@ class LiveSessionsScreen extends StatefulWidget {
     required this.machineName,
     this.host,
     this.every = const Duration(seconds: 3),
+    this.onOpen,
   });
 
   final CompanionAgent agent;
@@ -44,6 +44,9 @@ class LiveSessionsScreen extends StatefulWidget {
 
   /// How often the list is asked for again.
   final Duration every;
+
+  /// For tests: what a tap on an AI does, instead of attaching a terminal.
+  final Future<void> Function(RunningAi ai)? onOpen;
 
   static Future<void> open(BuildContext context, CompanionAgent agent, String machineName, {Host? host}) => Navigator.of(context)
       .push(
@@ -138,6 +141,16 @@ class _LiveSessionsScreenState extends State<LiveSessionsScreen> {
     }
   }
 
+  /// Shows [ai] in a terminal on its computer, as Continue work does.
+  Future<void> _open(RunningAi ai) async {
+    final open = widget.onOpen;
+    if (open != null) return open(ai);
+    final host = widget.host;
+    if (host == null) return;
+    final session = await HostConnector.connect(context, host);
+    if (session != null && mounted) await AiTerminal.attach(context, session, ai);
+  }
+
   String _label(RunningAi ai) => _labels[ai.tool] ?? (ai.tool.isEmpty ? 'AI' : ai.tool);
 
   @override
@@ -166,11 +179,7 @@ class _LiveSessionsScreenState extends State<LiveSessionsScreen> {
                         _RunningTile(
                           ai: ai,
                           label: _label(ai),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => LiveSessionScreen(agent: _agent, ai: ai, toolLabel: _label(ai)),
-                            ),
-                          ),
+                          onTap: () => _open(ai),
                         ),
                     ],
                   ],
@@ -236,16 +245,23 @@ class _RunningTile extends StatelessWidget {
     final reply = ai.lastReply.trim();
     return ListTile(
       leading: const Icon(Icons.smart_toy_outlined),
-      title: Row(
-        children: [
-          Expanded(child: Text(label, overflow: TextOverflow.ellipsis)),
-          const SizedBox(width: 8),
-          RunningStateChip(ai.state),
-        ],
-      ),
+      // Named after its session, as in Continue work; a new one by its tool.
+      title: Text(ai.title.isEmpty ? label : ai.title, maxLines: 2, overflow: TextOverflow.ellipsis),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                if (ai.title.isNotEmpty) ...[
+                  Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: colors.accent))),
+                  const SizedBox(width: 8),
+                ],
+                RunningStateChip(ai.state),
+              ],
+            ),
+          ),
           MonoText(ai.cwd.isEmpty ? '~' : ai.cwd, maxLines: 1, style: text.bodySmall?.copyWith(color: colors.muted)),
           if (reply.isNotEmpty)
             Text(
@@ -286,245 +302,6 @@ class RunningStateChip extends StatelessWidget {
           const SizedBox(width: 4),
           Text(state.label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: tint)),
         ],
-      ),
-    );
-  }
-}
-
-/// One running AI: its terminal (read only, refreshed while shown), its
-/// last reply, and a box to message it once it waits for the user.
-class LiveSessionScreen extends StatefulWidget {
-  const LiveSessionScreen({
-    super.key,
-    required this.agent,
-    required this.ai,
-    required this.toolLabel,
-    this.every = const Duration(milliseconds: 1500),
-  });
-
-  final CompanionAgent agent;
-
-  /// The AI as the list last saw it.
-  final RunningAi ai;
-  final String toolLabel;
-
-  /// How often the terminal is read again.
-  final Duration every;
-
-  @override
-  State<LiveSessionScreen> createState() => _LiveSessionScreenState();
-}
-
-class _LiveSessionScreenState extends State<LiveSessionScreen> {
-  late RunningAi _ai = widget.ai;
-  String _screen = '';
-  bool _ended = false;
-  bool _sending = false;
-  String? _error;
-  Future<void>? _loading;
-  Timer? _timer;
-  final _box = TextEditingController();
-  final _scroll = ScrollController();
-
-  CompanionAgent get _agent => widget.agent;
-
-  bool get _canSend => !_ended && !_sending && _ai.state == RunningState.waiting;
-
-  @override
-  void initState() {
-    super.initState();
-    _refresh();
-    _timer = Timer.periodic(widget.every, (_) {
-      if (_loading == null && !_ended && _onScreen(context)) _refresh();
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _box.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  /// Reads the AI's state and terminal; waits for a read already under way
-  /// and then reads again, so what follows sees fresh state.
-  Future<void> _refresh() async {
-    while (_loading != null) {
-      await _loading;
-    }
-    final load = _read();
-    _loading = load;
-    try {
-      await load;
-    } finally {
-      _loading = null;
-    }
-  }
-
-  Future<void> _read() async {
-    try {
-      final now = (await _agent.live()).where((a) => a.key == _ai.key).firstOrNull;
-      if (now == null) {
-        if (mounted) setState(() => _ended = true);
-        return;
-      }
-      final screen = await _agent.screen(_ai.key);
-      if (!mounted) return;
-      final atBottom = !_scroll.hasClients || _scroll.position.pixels >= _scroll.position.maxScrollExtent - 24;
-      setState(() {
-        _ai = now;
-        _screen = screen;
-      });
-      if (atBottom) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scroll.hasClients) _scroll.jumpTo(_scroll.position.maxScrollExtent);
-        });
-      }
-    } on AgentError catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    }
-  }
-
-  Future<void> _send() async {
-    final text = _box.text;
-    if (text.trim().isEmpty || !_canSend) return;
-    setState(() {
-      _sending = true;
-      _error = null;
-    });
-    try {
-      // The turn the user saw: if the AI moved on since, the computer says so.
-      final turn = await _agent.send(_ai.key, _ai.turn, text);
-      if (mounted) {
-        _box.clear();
-        setState(() => _ai = _ai.withState(RunningState.working, turn));
-      }
-    } on AgentError catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-    await _refresh();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColorsTheme.of(context);
-    final text = Theme.of(context).textTheme;
-    final reply = _ai.lastReply.trim();
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(widget.toolLabel),
-            MonoText(
-              _ai.cwd.isEmpty ? '~' : _ai.cwd,
-              maxLines: 1,
-              style: text.bodySmall?.copyWith(color: colors.muted),
-            ),
-          ],
-        ),
-        actions: [if (!_ended) Padding(padding: const EdgeInsets.only(right: 12), child: RunningStateChip(_ai.state))],
-      ),
-      body: SafeArea(
-        child: ContentWidth(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: Container(
-                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  decoration: BoxDecoration(
-                    color: colors.raised,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: colors.outline),
-                  ),
-                  child: SingleChildScrollView(
-                    controller: _scroll,
-                    padding: const EdgeInsets.all(10),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: MonoText(_screen.trimRight(), style: text.bodySmall?.copyWith(fontSize: 11, height: 1.25)),
-                    ),
-                  ),
-                ),
-              ),
-              if (reply.isNotEmpty) _LastReply(reply),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (_ended)
-                      const NoticeBox(tone: NoticeTone.info, text: 'This AI session has ended.')
-                    else if (_error != null)
-                      NoticeBox(tone: NoticeTone.error, text: _error!),
-                    if (!_ended && _ai.state == RunningState.asking) ...[
-                      if (_error != null) const SizedBox(height: 8),
-                      FilledButton.tonalIcon(
-                        onPressed: () => InboxSheet.open(context),
-                        icon: const Icon(Icons.mark_chat_unread_outlined),
-                        label: const Text('Answer it'),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                child: AiMessageBox(
-                  controller: _box,
-                  enabled: !_ended,
-                  ready: _canSend,
-                  sending: _sending,
-                  onSend: (_) => _send(),
-                  hint: switch (_ai.state) {
-                    _ when _ended => 'Ended',
-                    RunningState.waiting => 'Message ${widget.toolLabel}',
-                    RunningState.working => 'You can send when it is done',
-                    RunningState.asking => 'Answer its question first',
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The AI's last answer, in a short scrollable box.
-class _LastReply extends StatelessWidget {
-  const _LastReply(this.reply);
-
-  final String reply;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColorsTheme.of(context);
-    final text = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(color: colors.surface, borderRadius: BorderRadius.circular(12)),
-        constraints: const BoxConstraints(maxHeight: 132),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Last reply',
-                style: text.labelLarge?.copyWith(color: colors.muted, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              SelectableText(reply, style: text.bodyMedium),
-            ],
-          ),
-        ),
       ),
     );
   }

@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../companion/companion_agent.dart';
 import '../../sessions/session_manager.dart';
 import '../common/widgets.dart';
 import '../settings/settings_widgets.dart';
-import '../terminal/terminal_screen.dart';
+import 'ai_terminal.dart';
 
 /// Claude sessions from every computer that syncs with the hub. Picking one
 /// gets it ready on this computer and continues it in a terminal here.
@@ -27,11 +26,7 @@ class ContinueWorkScreen extends StatefulWidget {
           builder: (context) => ContinueWorkScreen(
             agent: agent,
             here: session.host.title,
-            run: (command) async {
-              final terminal = await AppScope.sessions(context).openTerminal(session);
-              terminal.type('$command\r');
-              if (context.mounted) await TerminalScreen.open(context, session, terminal);
-            },
+            run: (command) => AiTerminal.run(context, session, command),
           ),
         ),
       );

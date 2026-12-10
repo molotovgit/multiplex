@@ -23,7 +23,6 @@ import 'package:multiplex/companion/memory_history.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
-import 'package:multiplex/platform/incoming_actions.dart';
 import 'package:multiplex/sessions/session_manager.dart';
 import 'package:multiplex/src/rust/api/keys.dart';
 import 'package:multiplex/src/rust/api/ssh.dart';
@@ -32,7 +31,6 @@ import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_layer.dart';
 import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
-import 'package:multiplex/ui/companion/finished_ai_screen.dart';
 import 'package:multiplex/ui/companion/github_sign_in_dialog.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
@@ -148,7 +146,7 @@ const _tools = [
 
 List<Map<String, dynamic>> _running() {
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  Map<String, dynamic> ai(String key, String tool, String cwd, String state, int turn, int ago, String reply) => {
+  Map<String, dynamic> ai(String key, String tool, String cwd, String state, int turn, int ago, String reply, [String title = '']) => {
     'key': key,
     'tool': tool,
     'session_id': key,
@@ -158,6 +156,7 @@ List<Map<String, dynamic>> _running() {
     'updated': now - ago,
     'last_reply': reply,
     'attach': 'tmux -L multiplex attach -t $key',
+    'title': title,
   };
   return [
     ai(
@@ -168,8 +167,9 @@ List<Map<String, dynamic>> _running() {
       3,
       40,
       'Done: the tunnel list now groups by host, and the 14 widget tests pass. Want me to open a PR?',
+      'Group the tunnel list by host',
     ),
-    ai('mx-codex-1', 'codex', '~/Work/multiplex/rust', 'working', 1, 8, ''),
+    ai('mx-codex-1', 'codex', '~/Work/multiplex/rust', 'working', 1, 8, '', 'Speed up the SFTP listing'),
     ai(
       'mx-claude-2',
       'claude',
@@ -178,6 +178,7 @@ List<Map<String, dynamic>> _running() {
       5,
       90,
       'The migration drops the old leads table. Should I back it up first?',
+      'Move leads to the new schema',
     ),
   ];
 }
@@ -640,41 +641,6 @@ void main() {
 
   testWidgets('running AIs', (tester) async {
     await shot(tester, 'c18-running-ais', LiveSessionsScreen(agent: CompanionAgent(_omarchy), machineName: 'omarchy'));
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('a running AI', (tester) async {
-    await shot(
-      tester,
-      'c19-live-session',
-      LiveSessionScreen(
-        agent: CompanionAgent(_omarchy),
-        ai: RunningAi.fromJson(_running().first),
-        toolLabel: 'Claude Code',
-      ),
-      act: () => tester.enterText(find.byType(TextField), 'Yes, open the PR against main'),
-    );
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('a tapped "finished" notification', (tester) async {
-    await shot(
-      tester,
-      'c42-ai-finished',
-      FinishedAiScreen(
-        host: store.host('h1')!,
-        action: const OpenAiAction(
-          hostId: 'h1',
-          sessionId: 'not-running',
-          agent: 'claude',
-          cwd: '~/Work/app',
-          title: 'app · Claude finished',
-          reply: 'All 12 tests pass, and the PR is open.\n\nWhat changed:\n• The login form keeps its email after an error.\n• The session cookie lasts 30 days.\n\nWant me to merge it once CI is green?',
-        ),
-        connect: (_, h) async => LiveSession(id: 'c', host: h, ssh: _Linked('192.168.1.20')),
-        agentFor: (_) => CompanionAgent(_omarchy),
-      ),
-    );
     await tester.pumpWidget(const SizedBox());
   });
 

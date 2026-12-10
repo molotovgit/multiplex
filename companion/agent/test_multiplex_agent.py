@@ -412,6 +412,18 @@ class SyncTest(Base):
 
 
 class SessionsTest(Base):
+    def test_a_running_ai_is_named_after_its_session(self):
+        proj = self.a.project("Work/app")
+        proj.mkdir(parents=True)
+        sid = "5f2a9c1e-aaaa-bbbb-cccc-000000000002"
+        line = {"type": "user", "cwd": str(self.a.home / "Work/app"), "message": {"content": "add dark mode to the settings"}}
+        (proj / f"{sid}.jsonl").write_text(json.dumps(line) + "\n")
+        with self.a.use():
+            self.assertEqual(agent.live_title("claude", sid), "add dark mode to the settings")
+            self.assertEqual(agent.live_title("claude", "5f2a9c1e-0000-0000-0000-00000000dead"), "")
+            self.assertEqual(agent.live_title("claude", ""), "")
+            self.assertEqual(agent.live_title("nonsense", sid), "")
+
     def test_a_session_from_one_machine_can_be_resumed_on_another(self):
         proj = self.a.project("Work/app")
         proj.mkdir(parents=True)

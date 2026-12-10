@@ -2923,6 +2923,23 @@ def checked_entry(key: str) -> tuple[dict, dict] | None:
     return entry, info
 
 
+def live_title(tool_id: str, sid: str) -> str:
+    """A running AI's name, as Continue work shows it: the summary or first
+    prompt of its session. Empty until it has one."""
+    tool = TOOLS.get(tool_id)
+    if not sid or tool is None or not tool.transcripts or tool.reader is None:
+        return ""
+    root = tool.dir()
+    for t in root.glob(tool.transcripts) if root.is_dir() else []:
+        if sid in t.name and session_id_of(tool, t) == sid:
+            with contextlib.suppress(OSError, ValueError):
+                return tool.reader(t).get("title", "")
+            return ""
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        return str(json.loads((repo_dir() / "sessions" / f"{sid}.json").read_text()).get("title") or "")
+    return ""
+
+
 def cmd_live() -> dict:
     sessions = []
     if live_dir().is_dir():
@@ -2942,6 +2959,7 @@ def cmd_live() -> dict:
                         "turn": entry.get("turn", 0),
                         "updated": entry.get("updated", 0),
                         "last_reply": entry.get("last_reply", ""),
+                        "title": live_title(entry.get("tool") or "", entry.get("session_id", "")),
                         "attach": attach_command(entry, info["session"]),
                     }
                 )

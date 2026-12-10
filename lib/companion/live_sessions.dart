@@ -104,6 +104,7 @@ class RunningAi {
     this.updated,
     this.lastReply = '',
     this.attach = '',
+    this.title = '',
   });
 
   /// How the agent names it in `send` and `screen`.
@@ -123,6 +124,10 @@ class RunningAi {
   /// The command that shows it in a terminal on the computer.
   final String attach;
 
+  /// Its session's name (summary or first prompt), as Continue work shows
+  /// it; empty until it has one.
+  final String title;
+
   RunningAi withState(RunningState state, int turn) => RunningAi(
     key: key,
     tool: tool,
@@ -133,6 +138,7 @@ class RunningAi {
     updated: updated,
     lastReply: lastReply,
     attach: attach,
+    title: title,
   );
 
   factory RunningAi.fromJson(Map<String, dynamic> j) {
@@ -147,6 +153,7 @@ class RunningAi {
       updated: updated is num && updated > 0 ? DateTime.fromMillisecondsSinceEpoch(updated.toInt() * 1000) : null,
       lastReply: j['last_reply'] as String? ?? '',
       attach: j['attach'] as String? ?? '',
+      title: j['title'] is String ? (j['title'] as String).trim() : '',
     );
   }
 }

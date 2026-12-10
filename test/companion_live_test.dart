@@ -19,7 +19,7 @@ import 'package:multiplex/src/rust/api/ssh_types.dart';
 import 'package:multiplex/src/rust/api/ssh.dart';
 import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_panel.dart';
-import 'package:multiplex/ui/companion/finished_ai_screen.dart';
+import 'package:multiplex/ui/companion/ai_terminal.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
 import 'package:multiplex/ui/companion/shared_memory_screen.dart';
 
@@ -347,91 +347,53 @@ void main() {
       await close(tester);
     });
 
-    Future<_Pc> open(WidgetTester tester, String state) async {
-      final pc = _Pc()..live = [_ai('mx-claude-1', state, reply: 'All 12 tests pass.')];
+    testWidgets('each is named after its session, and a new one after its tool', (tester) async {
+      final pc = _Pc()
+        ..live = [
+          {..._ai('mx-claude-1', 'working'), 'title': 'add dark mode to the settings'},
+          _ai('mx-claude-2', 'waiting'),
+        ];
+      await show(tester, LiveSessionsScreen(agent: CompanionAgent(pc.run), machineName: 'omarchy'));
+      expect(find.text('add dark mode to the settings'), findsOneWidget);
+      expect(find.text('Claude Code'), findsNWidgets(2), reason: 'under the name, and as the name of the untitled one');
+      await close(tester);
+    });
+
+    testWidgets('tapping an AI opens it in a terminal, not a screen of its own', (tester) async {
+      final pc = _Pc()..live = [_ai('mx-claude-1', 'waiting', reply: 'All 12 tests pass.')];
+      final opened = <String>[];
       await show(
         tester,
-        LiveSessionScreen(
+        LiveSessionsScreen(
           agent: CompanionAgent(pc.run),
-          ai: RunningAi.fromJson(pc.live.single),
-          toolLabel: 'Claude Code',
+          machineName: 'omarchy',
+          onOpen: (ai) async => opened.add(AiTerminal.attachCommand(ai)),
         ),
       );
-      return pc;
-    }
-
-    IconButton send(WidgetTester tester) => tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.arrow_upward));
-
-    testWidgets('shows the terminal and last reply; Send waits until the AI does', (tester) async {
-      final pc = await open(tester, 'working');
-      expect(find.textContaining('claude> fix the tests'), findsOneWidget);
-      expect(find.text('Last reply'), findsOneWidget);
-      expect(pc.log, contains("screen 'mx-claude-1' --lines 60"));
-      await tester.enterText(find.byType(TextField), 'next');
-      await tester.pump();
-      expect(send(tester).onPressed, isNull);
-      expect(find.text('Answer it'), findsNothing);
-
-      final reads = pc.count("screen 'mx-claude-1' --lines 60");
-      pc.live = [_ai('mx-claude-1', 'waiting')];
-      await tester.pump(const Duration(milliseconds: 1500));
+      await tester.tap(find.text('All 12 tests pass.'));
       await tester.pumpAndSettle();
-      expect(pc.count("screen 'mx-claude-1' --lines 60"), reads + 1);
-      expect(send(tester).onPressed, isNotNull);
+      expect(opened, ['tmux -L multiplex attach -t mx-claude-1']);
       await close(tester);
     });
 
-    testWidgets('sends the text verbatim with the turn the user saw, then shows Working', (tester) async {
-      final pc = await open(tester, 'waiting');
-      await tester.enterText(find.byType(TextField), _nasty);
-      await tester.pump();
-      // Once the message is in, the computer says it is working.
-      pc.live = [_ai('mx-claude-1', 'working', turn: 4)];
-      await tester.tap(find.byTooltip('Send'));
-      await tester.pumpAndSettle();
-      expect(pc.log, contains("send 'mx-claude-1' --turn 3"));
-      expect(pc.stdin["send 'mx-claude-1' --turn 3"], _nasty);
-      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
-      expect(find.text('Working'), findsOneWidget);
-      expect(send(tester).onPressed, isNull);
-      await close(tester);
-    });
-
-    testWidgets('a refused send says why and reads the AI again', (tester) async {
-      final pc = await open(tester, 'waiting')
-        ..sendReply = {'ok': false, 'error': 'The AI has moved on since you looked; check it again.'};
-      final reads = pc.count('live');
-      await tester.enterText(find.byType(TextField), 'go on');
-      await tester.pump();
-      await tester.tap(find.byTooltip('Send'));
-      await tester.pumpAndSettle();
-      expect(find.text('The AI has moved on since you looked; check it again.'), findsOneWidget);
-      expect(pc.count('live'), greaterThan(reads));
-      expect(find.text('go on'), findsOneWidget, reason: 'the message is kept to send again');
-      await close(tester);
-    });
-
-    testWidgets('an AI that asks offers to answer it', (tester) async {
-      await open(tester, 'asking');
-      expect(find.text('Answer it'), findsOneWidget);
-      expect(send(tester).onPressed, isNull);
-      await close(tester);
+    test("an AI without the computer's attach command gets the usual one, quoted", () {
+      final ai = RunningAi.fromJson({..._ai("mx-claude-1'x", 'waiting'), 'attach': ''});
+      expect(AiTerminal.attachCommand(ai), "tmux -L multiplex attach -t '=mx-claude-1'\\''x'");
     });
   });
 
   group('A tapped "finished" notification', () {
-    const reply = 'Done. Two things:\n\n• Over USB: fine.\n• Through Multiplex: live.';
     const tapped = OpenAiAction(
       hostId: 'h1',
       sessionId: 's-mx-claude-1',
       agent: 'claude',
       cwd: '~/Work/app',
       title: 'app · Claude finished',
-      reply: reply,
+      reply: 'Done.',
     );
 
     test('the tap carries which AI, and nothing without a session', () {
-      final a = IncomingAction.parse({...{'type': 'ai', 'hostId': 'h1', 'sessionId': 's1', 'agent': 'codex', 'cwd': '~/x', 'title': 't', 'body': 'b'}});
+      final a = IncomingAction.parse({'type': 'ai', 'hostId': 'h1', 'sessionId': 's1', 'agent': 'codex', 'cwd': '~/x', 'title': 't', 'body': 'b'});
       expect(a, isA<OpenAiAction>());
       final ai = a! as OpenAiAction;
       expect((ai.hostId, ai.sessionId, ai.agent, ai.cwd, ai.title, ai.reply), ('h1', 's1', 'codex', '~/x', 't', 'b'));
@@ -439,52 +401,66 @@ void main() {
       expect(IncomingAction.parse({'type': 'ai', 'sessionId': 's1'}), isNull);
     });
 
-    Widget screen(_Pc pc) => FinishedAiScreen(
-      host: host,
-      action: tapped,
-      connect: (_, h) async => LiveSession(id: 'c1', host: h, ssh: _Ssh()),
-      agentFor: (_) => CompanionAgent(pc.run),
-    );
+    /// Taps the notification with [agent] on the computer; returns what ran in the terminal.
+    Future<List<String>> tap(WidgetTester tester, CompanionAgent agent, {bool reachable = true}) async {
+      final ran = <String>[];
+      await show(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+            onPressed: () => AiTerminal.openFinished(
+              context,
+              host,
+              tapped,
+              connect: (_, h) async => reachable ? LiveSession(id: 'c1', host: h, ssh: _Ssh()) : null,
+              agentFor: (_) => agent,
+              runner: (_, _, command) async => ran.add(command),
+            ),
+              child: const Text('tap'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('tap'));
+      await tester.pumpAndSettle();
+      return ran;
+    }
 
-    testWidgets('an AI still running in tmux opens on its own screen, with the message box', (tester) async {
-      final pc = _Pc()..live = [_ai('mx-claude-1', 'waiting', reply: 'All 12 tests pass.')];
-      await show(tester, screen(pc));
-      expect(find.byType(LiveSessionScreen), findsOneWidget);
-      expect(find.text('Claude Code'), findsOneWidget);
-      expect(find.byTooltip('Send'), findsOneWidget);
-      await close(tester);
+    testWidgets('an AI still running in tmux is attached in a terminal', (tester) async {
+      final pc = _Pc()..live = [_ai('mx-claude-1', 'waiting')];
+      expect(await tap(tester, CompanionAgent(pc.run)), ['tmux -L multiplex attach -t mx-claude-1']);
+      expect(find.byType(AlertDialog), findsNothing, reason: 'the "opening" dialog is gone');
     });
 
-    testWidgets('one not running shows the whole reply and offers to continue it', (tester) async {
+    testWidgets('one that stopped is continued in a terminal', (tester) async {
       final pc = _Pc()..live = [_ai('mx-codex-9', 'waiting', tool: 'codex')];
-      await show(tester, screen(pc));
-      expect(find.byType(LiveSessionScreen), findsNothing);
-      expect(find.text('app · Claude finished'), findsOneWidget);
-      expect(find.text('omarchy · ~/Work/app'), findsOneWidget);
-      expect(find.text(reply), findsOneWidget);
-      expect(find.text('Continue this session'), findsOneWidget);
-      await close(tester);
+      final agent = CompanionAgent((c) async => c.contains('sessions prepare') ? _out({'ok': true, 'command': "cd ~/Work/app && claude --resume 's-mx-claude-1'"}) : pc.run(c));
+      expect(await tap(tester, agent), ["cd ~/Work/app && claude --resume 's-mx-claude-1'"]);
     });
 
-    testWidgets('with messages from the phone off there, it still offers to continue', (tester) async {
+    testWidgets('with messages from the phone off there, it is still continued', (tester) async {
       final pc = _Pc();
-      final agent = CompanionAgent((c) async => c.endsWith(' live') ? _out({'ok': false, 'error': 'tmux is off'}) : pc.run(c));
-      await show(
-        tester,
-        FinishedAiScreen(host: host, action: tapped, connect: (_, h) async => LiveSession(id: 'c1', host: h, ssh: _Ssh()), agentFor: (_) => agent),
-      );
-      expect(find.text('Continue this session'), findsOneWidget);
-      await close(tester);
+      final agent = CompanionAgent((c) async {
+        if (c.endsWith(' live')) return _out({'ok': false, 'error': 'tmux is off'});
+        if (c.contains('sessions prepare')) return _out({'ok': true, 'command': 'claude --resume x'});
+        return pc.run(c);
+      });
+      expect(await tap(tester, agent), ['claude --resume x']);
     });
 
-    testWidgets('a computer it cannot reach says so', (tester) async {
-      await show(
-        tester,
-        FinishedAiScreen(host: host, action: tapped, connect: (_, _) async => null, agentFor: (_) => CompanionAgent(_Pc().run)),
-      );
-      expect(find.text('Could not reach omarchy.'), findsOneWidget);
-      expect(find.text(reply), findsOneWidget);
-      await close(tester);
+    testWidgets('a session the computer cannot continue says why', (tester) async {
+      final agent = CompanionAgent((c) async {
+        if (c.endsWith(' live')) return _out({'ok': true, 'sessions': <Object>[]});
+        return _out({'ok': false, 'error': 'No such session.'});
+      });
+      expect(await tap(tester, agent), isEmpty);
+      expect(find.textContaining('No such session.'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('a computer it cannot reach opens nothing', (tester) async {
+      expect(await tap(tester, CompanionAgent(_Pc().run), reachable: false), isEmpty);
     });
   });
 
