@@ -211,6 +211,73 @@ class SyncTest(Base):
         self.b.sync()
         self.assertTrue((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
 
+    def session_line(self, text: str) -> str:
+        return json.dumps({"type": "user", "cwd": str(self.a.home / "Work/app"), "message": {"content": text}}) + "\n"
+
+    def test_sessions_go_to_the_hub_compressed_and_memory_stays_plain(self):
+        import gzip
+
+        proj = self.a.project("Work/app")
+        (proj / "memory").mkdir(parents=True)
+        (proj / "memory" / "MEMORY.md").write_text("- plain note\n")
+        body = self.session_line("x" * 200) * 2000
+        (proj / "1234abcd-0000.jsonl").write_text(body)
+        self.assertTrue(self.a.sync()["ok"])
+
+        tree = self.hub_tree()
+        session = next(p for p in tree if p.endswith("1234abcd-0000.jsonl.gz"))
+        self.assertFalse(any(p.endswith("1234abcd-0000.jsonl") for p in tree))
+        raw = subprocess.run(["git", "-C", str(self.hub), "show", f"memory:{session}"], capture_output=True, check=True).stdout
+        self.assertLess(len(raw), len(body) // 10)
+        self.assertEqual(gzip.decompress(raw).decode(), body)
+        memory = next(p for p in tree if p.endswith("memory/MEMORY.md"))
+        self.assertEqual(self.hub_text(memory), "- plain note\n")
+
+        # The other machine gets the session back as plain text.
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual((self.b.project("Work/app") / "1234abcd-0000.jsonl").read_text(), body)
+        # Nothing changed: no new commit, however the session was packed.
+        count = lambda: subprocess.run(["git", "-C", str(self.hub), "rev-list", "--count", "memory"], capture_output=True, text=True).stdout
+        before = count()
+        self.assertTrue(self.a.sync()["ok"])
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual(count(), before)
+
+        # A session deleted on one machine leaves the hub.
+        (proj / "1234abcd-0000.jsonl").unlink()
+        self.assertTrue(self.a.sync()["ok"])
+        self.assertFalse(any("1234abcd-0000" in p for p in self.hub_tree() if p.startswith("claude/")))
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertFalse((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
+
+    def test_a_session_too_big_even_packed_stays_out_and_the_rest_syncs(self):
+        proj = self.a.project("Work/app")
+        (proj / "memory").mkdir(parents=True)
+        (proj / "memory" / "MEMORY.md").write_text("- note\n")
+        (proj / "1234abcd-0000.jsonl").write_bytes(os.urandom(4096))  # random bytes do not shrink
+        with mock.patch.object(agent, "PACKED_LIMIT", 1024):
+            res = self.a.sync()
+        self.assertTrue(res["ok"])
+        self.assertEqual([p.split("/")[-1] for p in res["too_big"]], ["1234abcd-0000.jsonl"])
+        self.assertFalse(any("1234abcd-0000" in p for p in self.hub_tree() if p.startswith("claude/")))
+        self.assertTrue(any(p.endswith("memory/MEMORY.md") for p in self.hub_tree()))
+
+    def test_plain_sessions_from_an_old_agent_get_compressed(self):
+        proj = self.a.project("Work/app")
+        proj.mkdir(parents=True)
+        (proj / "1234abcd-0000.jsonl").write_text(self.session_line("old"))
+        # What an agent before 1.4 pushed: the session plain.
+        with self.a.use(), mock.patch.object(agent, "is_session_file", lambda path: False):
+            self.assertTrue(agent.do_sync(self.a.cfg())["ok"])
+        self.assertTrue(any(p.endswith("1234abcd-0000.jsonl") for p in self.hub_tree()))
+
+        # A new agent reads it, and packs it on its next sync.
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertEqual((self.b.project("Work/app") / "1234abcd-0000.jsonl").read_text(), self.session_line("old"))
+        tree = self.hub_tree()
+        self.assertTrue(any(p.endswith("1234abcd-0000.jsonl.gz") for p in tree))
+        self.assertFalse(any(p.endswith("1234abcd-0000.jsonl") for p in tree))
+
     def test_sync_off_does_nothing(self):
         self.a.claude.mkdir(parents=True)
         (self.a.claude / "CLAUDE.md").write_text("x")

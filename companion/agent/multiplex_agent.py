@@ -33,6 +33,7 @@ import argparse
 import contextlib
 import fcntl
 import glob
+import gzip
 import hashlib
 import json
 import os
@@ -771,8 +772,83 @@ def hub_files(cfg: dict) -> set[str]:
     for tool in enabled_tools(cfg):
         root = repo_dir() / tool.id
         if root.is_dir():
-            found |= {f"{tool.id}/{p.relative_to(root).as_posix()}" for p in root.rglob("*") if p.is_file()}
+            for p in root.rglob("*"):
+                if p.is_file():
+                    path = f"{tool.id}/{p.relative_to(root).as_posix()}"
+                    if path.endswith(PACKED) and is_session_file(path[: -len(PACKED)]):
+                        path = path[: -len(PACKED)]
+                    found.add(path)
     return found
+
+
+# Sessions go into the hub gzipped: a long one passes GitHub's 100 MB file
+# limit as plain text. Memory stays plain, so its history reads as text.
+PACKED = ".gz"
+# Past this even packed (screenshots barely shrink), a session stays out of
+# the hub: GitHub refuses a file over 100 MB, and so the whole push.
+PACKED_LIMIT = 95 * 1024 * 1024
+# Sessions left out of this sync for their size, for the sync result.
+too_big: list[str] = []
+
+
+def stored(path: str) -> Path:
+    """Where the hub's working tree keeps [path]."""
+    return repo_dir() / (path + PACKED if is_session_file(path) else path)
+
+
+def unpack(data: bytes | None) -> bytes | None:
+    if data is None:
+        return None
+    try:
+        return gzip.decompress(data)
+    except (OSError, EOFError, ValueError):
+        return None
+
+
+def read_hub(path: str) -> bytes | None:
+    """[path]'s bytes in the hub's working tree, unpacked; a hub written by
+    an agent before 1.4 holds sessions plain."""
+    if is_session_file(path):
+        packed = unpack(file_bytes(repo_dir() / (path + PACKED)))
+        if packed is not None:
+            return packed
+    return file_bytes(repo_dir() / path)
+
+
+def write_hub(path: str, data: bytes | None) -> bool:
+    """Puts [data] in the hub at [path], packed for a session. Unchanged
+    content is left alone, however another machine's gzip packed it."""
+    if data is None:
+        return False
+    if not is_session_file(path):
+        return write_if_changed(data, repo_dir() / path)
+    plain = repo_dir() / path
+    if read_hub(path) == data and not plain.exists():
+        return False
+    packed = gzip.compress(data, compresslevel=6, mtime=0)
+    if len(packed) > PACKED_LIMIT:
+        too_big.append(path)  # the hub keeps its last copy, if any
+        return False
+    write_if_changed(packed, stored(path))
+    with contextlib.suppress(FileNotFoundError):
+        plain.unlink()
+    return True
+
+
+def remove_hub(path: str) -> None:
+    for p in {repo_dir() / path, stored(path)}:
+        with contextlib.suppress(FileNotFoundError):
+            p.unlink()
+
+
+def pack_sessions(cfg: dict) -> int:
+    """Packs sessions an older agent left plain in the hub."""
+    packed = 0
+    for path in hub_files(cfg):
+        if is_session_file(path) and (repo_dir() / path).exists():
+            write_hub(path, file_bytes(repo_dir() / path))
+            packed += 1
+    return packed
 
 
 def enabled_prefixes(cfg: dict) -> tuple[str, ...]:
@@ -854,17 +930,18 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
 
     # 1. What changed here goes into a commit.
     local = local_files(cfg)
-    changed = 0
+    too_big.clear()
+    changed = pack_sessions(cfg)
     for path, src in local.items():
-        if write_if_changed(hub_bytes(path, src), work / path):
+        if write_hub(path, hub_bytes(path, src)):
             changed += 1
             if is_session_file(path):
                 write_session_meta(cfg, path, src)
+    in_hub = hub_files(cfg)
     for path in manifest - set(local):
-        target = work / path
-        if target.exists() and wanted_locally(path, cfg):
+        if path in in_hub and wanted_locally(path, cfg):
             # It was here last time and is gone now: deleted on this machine.
-            target.unlink()
+            remove_hub(path)
             changed += 1
             if is_session_file(path):
                 sid = session_id_of(split_hub(path)[0], Path(path))
@@ -904,6 +981,9 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
     # 3. Apply the hub to this machine.
     result["applied"], result["deleted"] = apply_hub(cfg, manifest, local)
 
+    if too_big:
+        result["too_big"] = sorted(too_big)
+
     # 4. Share.
     if push and remote and has_commits(cfg):
         ahead = git(cfg, "rev-list", "--count", f"{HUB_REF}..HEAD", check=False)
@@ -925,7 +1005,7 @@ def apply_hub(cfg: dict, manifest: set[str], local: dict[str, Path]) -> tuple[in
     shared = norm_text(file_text(work / SHARED_FILE))
     applied = deleted = 0
     for path in hub:
-        if not is_instructions(path) and wanted_locally(path, cfg) and copy_if_changed(work / path, hub_to_local(path)):
+        if not is_instructions(path) and wanted_locally(path, cfg) and write_if_changed(read_hub(path), hub_to_local(path)):
             applied += 1
     for path in (manifest & set(local)) - hub:
         # Was in the hub last time and is gone now: delete here too.
@@ -1983,7 +2063,7 @@ def cmd_sessions_list(cfg: dict, limit: int) -> dict:
             # The hub's record stands unless work went on here since: a copy
             # pulled from the hub is newer on disk but the same session.
             if sid in found and (
-                found[sid].get("updated", 0) >= mtime or file_bytes(repo_dir() / path) == file_bytes(t)
+                found[sid].get("updated", 0) >= mtime or read_hub(path) == file_bytes(t)
             ):
                 continue
             info = tool.reader(t)
@@ -2009,10 +2089,13 @@ def find_transcript(tool: Tool, sid: str) -> Path | None:
         if session_id_of(tool, t) == sid:
             return t
     hub = repo_dir() / tool.id
-    for t in hub.glob(tool.transcripts) if hub.is_dir() else []:
-        if session_id_of(tool, t) == sid:
-            dst = hub_to_local(tool.id + "/" + str(t.relative_to(hub)).replace(os.sep, "/"))
-            copy_if_changed(t, dst)
+    found = [*hub.glob(tool.transcripts + PACKED), *hub.glob(tool.transcripts)] if hub.is_dir() else []
+    for t in found:
+        name = t.with_suffix("") if t.suffix == PACKED else t
+        if session_id_of(tool, name) == sid:
+            path = tool.id + "/" + str(name.relative_to(hub)).replace(os.sep, "/")
+            dst = hub_to_local(path)
+            write_if_changed(read_hub(path), dst)
             return dst
     return None
 
