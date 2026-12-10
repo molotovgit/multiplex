@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -1731,17 +1731,10 @@ def codex_notify(cfg: dict, payload: str) -> None:
             cwd=str(event.get("cwd") or ""),
             last_reply=last if isinstance(last, str) else None,
         )
+    if last:  # before the sync, so the phone hears at once
+        finished(cfg, "codex", str(event.get("thread-id", "")), str(event.get("cwd", "")), last)
     if cfg.get("sync"):
         do_sync(cfg, push=True, wait=False)
-    if last:
-        notice(
-            cfg,
-            f"Codex finished on {cfg.get('machine')}",
-            short(last, 240),
-            agent="codex",
-            session_id=str(event.get("thread-id", "")),
-            cwd=portable_path(str(event.get("cwd", ""))),
-        )
 
 
 def codex_notify_installed() -> bool:
@@ -1975,6 +1968,65 @@ def notice(cfg: dict, title: str, body: str, **extra) -> None:
     new_request(cfg, "notice", title=title, body=body, **extra)
 
 
+# A finished turn's notice: the reply with its lines kept (the phone shows
+# about this much expanded), and the project it was in.
+FINISHED_CHARS = 1500
+
+
+def finished_path() -> Path:
+    return state_dir() / "finished.json"
+
+
+def finished(cfg: dict, tool: str, session_id: str, cwd: str, reply: str) -> None:
+    # Short, project first: a phone cuts a long title off at its end.
+    name = {"claude": "Claude"}.get(tool) or (TOOLS[tool].label if tool in TOOLS else tool)
+    project = os.path.basename(cwd.rstrip("/")) if cwd else ""
+    notice(
+        cfg,
+        (f"{project} · " if project else "") + f"{name} finished",
+        clip(reply, FINISHED_CHARS),
+        agent=tool,
+        type="finished",
+        session_id=session_id,
+        cwd=portable_path(cwd) if cwd else "",
+        project=project,
+    )
+    if session_id:
+        seen = {}
+        with contextlib.suppress(OSError, ValueError):
+            seen = json.loads(finished_path().read_text())
+        if not isinstance(seen, dict):
+            seen = {}
+        with contextlib.suppress(OSError):
+            now = time.time()
+            seen = {k: v for k, v in seen.items() if now - v < 600}
+            seen[session_id] = now
+            write_atomic(finished_path(), json.dumps(seen))
+
+
+def recently_finished(session_id: str, within: float = 300) -> bool:
+    """Whether a finished notice for [session_id] went out lately: Claude's
+    "waiting for your input" a minute later says nothing new."""
+    with contextlib.suppress(OSError, ValueError, TypeError):
+        when = json.loads(finished_path().read_text()).get(session_id)
+        return bool(session_id) and when is not None and time.time() - when < within
+    return False
+
+
+def clip(text: str, n: int) -> str:
+    """[text] with its lines kept: blank runs squeezed, cut at a line or word."""
+    text = re.sub(r"\n{3,}", "\n\n", str(text).replace("\r\n", "\n")).strip()
+    if len(text) <= n:
+        return text
+    cut = text[: n - 1]
+    for sep in ("\n", " "):
+        at = cut.rfind(sep)
+        if at > n * 0.6:
+            cut = cut[:at]
+            break
+    return cut.rstrip() + "…"
+
+
 def read_stdin_json() -> dict:
     try:
         data = sys.stdin.read()
@@ -2127,17 +2179,11 @@ def hook_event(cfg: dict, name: str) -> int:
             if not isinstance(reply, str) or not reply:
                 reply = last_assistant_text(str(event.get("transcript_path") or ""))
             live("claude", "stop", session_id=sid, cwd=cwd, last_reply=reply)
+        last = event.get("last_assistant_message")
+        if last and not event.get("stop_hook_active"):  # before the sync, so the phone hears at once
+            finished(cfg, "claude", sid, str(event.get("cwd", "")), last)
         if cfg.get("sync"):
             do_sync(cfg, push=True, wait=False)
-        last = event.get("last_assistant_message")
-        if last and not event.get("stop_hook_active"):
-            notice(
-                cfg,
-                f"Claude finished on {cfg.get('machine')}",
-                short(last, 240),
-                session_id=event.get("session_id", ""),
-                cwd=portable_path(event.get("cwd", "")),
-            )
     elif name in ("ask", "permission"):
         live("claude", "asking", session_id=sid, cwd=cwd)
         result = hook_ask(cfg, event) if name == "ask" else hook_permission(cfg, event)
@@ -2147,6 +2193,8 @@ def hook_event(cfg: dict, name: str) -> int:
         # idle_prompt: Claude waits for the next prompt; the others want an answer.
         idle = event.get("notification_type") == "idle_prompt"
         live("claude", "idle" if idle else "asking", session_id=sid, cwd=cwd)
+        if idle and recently_finished(sid):
+            return 0  # the "finished" notice already said so
         notice(
             cfg,
             event.get("title") or f"Claude on {cfg.get('machine')}",

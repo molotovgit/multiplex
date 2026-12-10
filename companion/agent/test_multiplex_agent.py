@@ -1402,8 +1402,47 @@ class CodexNotifyTest(Base):
             notices = agent.cmd_inbox_wait(0)["notices"]
         self.assertEqual(len(notices), 1)
         n = notices[0]
-        self.assertEqual((n["title"], n["body"], n["agent"]), ("Codex finished on alpha", "All tests pass.", "codex"))
-        self.assertEqual((n["session_id"], n["cwd"]), ("t1", "~/Work"))
+        self.assertEqual((n["title"], n["body"], n["agent"]), ("Work · Codex finished", "All tests pass.", "codex"))
+        self.assertEqual((n["session_id"], n["cwd"], n["project"], n["type"], n["machine"]), ("t1", "~/Work", "Work", "finished", "alpha"))
+
+    def claude_stop(self, reply: str, sid: str = "s1", **cfg) -> None:
+        event = {"session_id": sid, "cwd": str(self.a.home / "Work" / "app"), "last_assistant_message": reply}
+        with mock.patch.object(agent, "load_config", lambda: self.a.cfg(**cfg)), mock.patch.object(agent, "read_stdin_json", lambda: event):
+            self.assertEqual(agent.main(["hook", "stop"]), 0)
+
+    def test_a_finished_reply_keeps_its_lines_and_names_the_project(self):
+        reply = "Done. Two things:\n\n- Over USB: fine.\n- Through Multiplex: live.\n\n\n\nThat is all."
+        with self.a.use():
+            self.claude_stop(reply, sync=False)
+            n = agent.cmd_inbox_wait(0)["notices"][0]
+        self.assertEqual(n["title"], "app · Claude finished")
+        self.assertEqual(n["body"], "Done. Two things:\n\n- Over USB: fine.\n- Through Multiplex: live.\n\nThat is all.")
+
+    def test_a_long_reply_is_cut_at_a_line_or_word(self):
+        reply = ("word " * 120 + "\n") * 5
+        clipped = agent.clip(reply, agent.FINISHED_CHARS)
+        self.assertLessEqual(len(clipped), agent.FINISHED_CHARS)
+        self.assertTrue(clipped.endswith("…"))
+        self.assertTrue(clipped[:-1].endswith("word"))
+
+    def test_waiting_for_input_right_after_finished_is_not_sent_again(self):
+        with self.a.use():
+            self.claude_stop("All done.", sync=False)
+            idle = {"session_id": "s1", "notification_type": "idle_prompt", "message": "Claude is waiting for your input"}
+            other = {**idle, "session_id": "s2"}
+            for event in (idle, other):
+                with mock.patch.object(agent, "load_config", lambda: self.a.cfg(sync=False)), mock.patch.object(agent, "read_stdin_json", lambda e=event: e):
+                    agent.main(["hook", "notify"])
+            notices = agent.cmd_inbox_wait(0)["notices"]
+        self.assertEqual([n.get("session_id") for n in notices if n.get("type") == "idle_prompt"], ["s2"])
+
+    def test_the_phone_hears_before_the_backup_runs(self):
+        order = []
+        with self.a.use(), mock.patch.object(agent, "do_sync", lambda *a, **k: order.append("sync")), mock.patch.object(
+            agent, "notice", lambda *a, **k: order.append("notice")
+        ):
+            self.claude_stop("Done.", sync=True)
+        self.assertEqual(order, ["notice", "sync"])
 
 
 class StatusTest(Base):

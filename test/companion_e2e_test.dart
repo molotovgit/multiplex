@@ -53,7 +53,7 @@ void main() {
         root: true,
       );
       expect(setup['ok'], isTrue, reason: '$setup');
-      final shown = await Process.run('git', ['--git-dir', hub, 'show', 'main:claude/CLAUDE.md']);
+      final shown = await Process.run('git', ['--git-dir', hub, 'show', 'memory:claude/CLAUDE.md']);
       expect(shown.stdout, '# be brief\n');
 
       final settings = jsonDecode(File('$home/.claude/settings.json').readAsStringSync()) as Map;

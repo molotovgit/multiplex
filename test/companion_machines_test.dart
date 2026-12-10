@@ -103,7 +103,7 @@ void main() {
       );
       final first = await enroll(laptop);
       expect(first['ok'], isTrue, reason: '$first');
-      final hubHasIt = await vps.run('git --git-dir "\$HOME/multiplex-memory.git" show main:claude/CLAUDE.md');
+      final hubHasIt = await vps.run('git --git-dir "\$HOME/multiplex-memory.git" show memory:claude/CLAUDE.md');
       expect(hubHasIt.stdout, '# rules\nbe brief\n');
       // The key is private on the computer.
       expect((await laptop.run(r'stat -c %a "$HOME/.config/multiplex/hub_key"')).stdout.trim(), '600');
