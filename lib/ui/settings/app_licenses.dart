@@ -18,6 +18,7 @@ abstract final class AppLicenses {
   static const fonts = [
     FontLicense('JetBrains Mono Nerd Font', 'assets/fonts/jetbrains-mono-nerd/OFL.txt'),
     FontLicense('IBM Plex Mono', 'assets/fonts/ibm-plex-mono/OFL.txt'),
+    FontLicense('Noto Sans Symbols, Symbols 2 and Math', 'assets/fonts/noto-symbols/OFL.txt'),
   ];
 
   static bool _registered = false;

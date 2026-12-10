@@ -23,6 +23,7 @@ class CellMetrics {
   factory CellMetrics.measure({required String? family, required double fontSize, required double lineHeight}) {
     final style = TextStyle(
       fontFamily: family,
+      fontFamilyFallback: symbolFallback,
       fontSize: fontSize,
       height: lineHeight,
       leadingDistribution: TextLeadingDistribution.even,
@@ -36,6 +37,11 @@ class CellMetrics {
     probe.dispose();
     return metrics;
   }
+
+  /// Fonts shipped with the app for symbols the terminal fonts lack, such
+  /// as Claude Code's ⏺ ⎿ ✻ ⏵ ☐. Without them the phone draws some as
+  /// colour emoji and others not at all.
+  static const symbolFallback = ['NotoSansSymbols2', 'NotoSansSymbols', 'NotoSansMath'];
 
   /// How many columns and rows fit in a size.
   (int cols, int rows) gridFor(Size size) => ((size.width / width).floor().clamp(10, 1000), (size.height / height).floor().clamp(4, 500));

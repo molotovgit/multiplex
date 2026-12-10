@@ -78,6 +78,7 @@ flutter:
     - companion/agent/multiplex_agent.py
     - assets/fonts/jetbrains-mono-nerd/OFL.txt
     - assets/fonts/ibm-plex-mono/OFL.txt
+    - assets/fonts/noto-symbols/OFL.txt
 
   # Terminal fonts, both under the SIL Open Font License (see the OFL.txt
   # next to each font). The no-ligature JetBrains Mono keeps every
@@ -94,6 +95,16 @@ flutter:
         - asset: assets/fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf
         - asset: assets/fonts/ibm-plex-mono/IBMPlexMono-Bold.ttf
           weight: 700
+    # Symbols the terminal fonts lack (Claude Code's ⏺ ⎿ ✻ ⏵ ☐ …), drawn in their place.
+    - family: NotoSansSymbols2
+      fonts:
+        - asset: assets/fonts/noto-symbols/NotoSansSymbols2-Regular.ttf
+    - family: NotoSansSymbols
+      fonts:
+        - asset: assets/fonts/noto-symbols/NotoSansSymbols-Regular.ttf
+    - family: NotoSansMath
+      fonts:
+        - asset: assets/fonts/noto-symbols/NotoSansMath-Regular.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:
