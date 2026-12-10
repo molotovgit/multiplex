@@ -10,14 +10,14 @@
 use std::time::{Duration, Instant};
 
 /// The best picture asked of the encoder, in bits per second.
-pub const TOP_BITRATE: u32 = 4_000_000;
+pub const TOP_BITRATE: u32 = 16_000_000;
 
 /// Where it starts: low enough for a slow connection not to choke on the
 /// first seconds; a fast one is at the top a few seconds later.
-pub const START_BITRATE: u32 = 1_500_000;
+pub const START_BITRATE: u32 = 4_000_000;
 
 /// The least: below this the picture is not readable any more.
-pub const LOW_BITRATE: u32 = 500_000;
+pub const LOW_BITRATE: u32 = 1_500_000;
 
 /// This much of the picture on its way (in seconds of it) is too late:
 /// skip ahead.
@@ -279,8 +279,8 @@ mod tests {
             assert!(step.send && !step.key_frame);
             changes.extend(step.bitrate.map(|b| (i * 33 / 1000, b)));
         }
-        // From the start value to the top in four steps, two seconds apart.
-        assert_eq!(changes, [(2, 2_000_000), (4, 2_666_664), (6, 3_555_552), (8, TOP_BITRATE)]);
+        // From the start value to the top in five steps, two seconds apart.
+        assert_eq!(changes, [(2, 5_333_332), (4, 7_111_108), (6, 9_481_476), (8, 12_641_968), (10, TOP_BITRATE)]);
         assert_eq!(pace.skipped(), 0);
     }
 
@@ -290,8 +290,8 @@ mod tests {
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut pace = Pace::new(start);
         // More than a second of picture on its way: too late.
-        let step = pace.next(300_000, Piece::Change, at(0));
-        assert_eq!(step, Step { send: false, bitrate: Some(900_000), key_frame: false });
+        let step = pace.next(1_000_000, Piece::Change, at(0));
+        assert_eq!(step, Step { send: false, bitrate: Some(2_400_000), key_frame: false });
         // While it is still arriving, nothing more is added, not even a full picture.
         assert!(!pace.next(200_000, Piece::Change, at(100)).send);
         assert!(!pace.next(100_000, Piece::Key, at(200)).send);
@@ -315,11 +315,11 @@ mod tests {
         let mut pace = Pace::new(start);
         // 0.7 s of picture on its way: not yet too late, but more than it should be.
         let warning = u64::from(START_BITRATE) / 8 * 7 / 10;
-        assert_eq!(pace.next(warning, Piece::Change, at(0)), Step { send: true, bitrate: Some(1_200_000), key_frame: false });
+        assert_eq!(pace.next(warning, Piece::Change, at(0)), Step { send: true, bitrate: Some(3_200_000), key_frame: false });
         // Not again at once, even if it has not got better yet.
-        assert_eq!(pace.next(140_000, Piece::Change, at(500)), Step { send: true, bitrate: None, key_frame: false });
+        assert_eq!(pace.next(300_000, Piece::Change, at(500)), Step { send: true, bitrate: None, key_frame: false });
         // Still so two seconds later: once more.
-        assert_eq!(pace.next(120_000, Piece::Change, at(2_100)), Step { send: true, bitrate: Some(960_000), key_frame: false });
+        assert_eq!(pace.next(260_000, Piece::Change, at(2_100)), Step { send: true, bitrate: Some(2_560_000), key_frame: false });
         assert_eq!(pace.skipped(), 0);
     }
 
@@ -350,16 +350,16 @@ mod tests {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut pace = Pace::new(start);
-        // Up to 2.67 Mbit/s without trouble, then a skip there.
+        // Up to 7.1 Mbit/s without trouble, then a skip there.
         pace.next(5_000, Piece::Change, at(2_000));
         pace.next(5_000, Piece::Change, at(4_000));
-        assert_eq!(pace.bitrate(), 2_666_664);
-        pace.next(600_000, Piece::Change, at(5_000));
+        assert_eq!(pace.bitrate(), 7_111_108);
+        pace.next(2_000_000, Piece::Change, at(5_000));
         pace.next(0, Piece::Key, at(5_500));
-        assert_eq!(pace.bitrate(), 1_599_996);
+        assert_eq!(pace.bitrate(), 4_266_663);
         // From now on small steps, eight seconds apart...
         assert_eq!(pace.next(5_000, Piece::Change, at(7_600)).bitrate, None);
-        assert_eq!(pace.next(5_000, Piece::Change, at(13_500)).bitrate, Some(1_799_991));
+        assert_eq!(pace.next(5_000, Piece::Change, at(13_500)).bitrate, Some(4_799_988));
         // ...and never back to what was too much, only to nine tenths of it.
         let mut now = 13_500;
         let mut most = 0;
@@ -368,10 +368,10 @@ mod tests {
             pace.next(5_000, Piece::Change, at(now));
             most = most.max(pace.bitrate());
         }
-        assert_eq!(most, 2_399_994);
+        assert_eq!(most, 6_399_990);
         // A minute after the trouble it may try higher again.
         pace.next(5_000, Piece::Change, at(70_000));
-        assert!(pace.bitrate() > 2_399_994);
+        assert!(pace.bitrate() > 6_399_990);
         let mut later = 70_000;
         while pace.bitrate() < TOP_BITRATE {
             later += 8_000;

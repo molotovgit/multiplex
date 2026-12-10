@@ -34,8 +34,30 @@ class PictureEncoder(width: Int, height: Int, bitrate: Int, repeatStill: Boolean
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
             if (repeatStill) setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 500_000L)
         }
+        // The encoder's best profile, as Android's own screen recorder asks
+        // for: the same bits give a much cleaner picture than the plain
+        // profile an encoder otherwise picks.
+        val high = MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+        val levels = try {
+            codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).profileLevels.filter { it.profile == high }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        levels.maxOfOrNull { it.level }?.let { level ->
+            format.setInteger(MediaFormat.KEY_PROFILE, high)
+            format.setInteger(MediaFormat.KEY_LEVEL, level)
+        }
+        format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
         surface = try {
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            try {
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            } catch (e: Exception) {
+                // An encoder that refuses the profile gets the plain settings.
+                format.removeKey(MediaFormat.KEY_PROFILE)
+                format.removeKey(MediaFormat.KEY_LEVEL)
+                codec.reset()
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
             val input = codec.createInputSurface()
             codec.start()
             input

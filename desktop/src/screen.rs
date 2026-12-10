@@ -17,8 +17,14 @@ use crate::feed::pump;
 use crate::h264::SizeWatch;
 use crate::share::runtime_dir;
 
-/// The window's longer side when it opens, in pixels.
+/// The window's longer side when it opens, in pixels, when the screen it
+/// is on cannot be read.
 const LONG_SIDE: u32 = 900;
+
+/// How much of the screen the window takes when the first picture comes:
+/// a phone's screen is tall and sharp, and anything smaller shrinks its
+/// text past reading.
+const SCREEN_SHARE: f64 = 0.9;
 
 
 /// One argument for a POSIX shell.
@@ -88,6 +94,30 @@ fn window_size(picture: (u32, u32), long_side: u32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
+/// The window's size for the first picture: its shape, as large as fits in
+/// [`SCREEN_SHARE`] of a screen of this size (both in Hyprland's units).
+fn fitted(picture: (u32, u32), screen: (u32, u32)) -> (u32, u32) {
+    let (width, height) = picture;
+    let (room_width, room_height) = screen;
+    if width == 0 || height == 0 || room_width == 0 || room_height == 0 {
+        return window_size(picture, LONG_SIDE);
+    }
+    let scale = f64::min(f64::from(room_width) * SCREEN_SHARE / f64::from(width), f64::from(room_height) * SCREEN_SHARE / f64::from(height));
+    let side = |v: u32| (f64::from(v) * scale).round().max(1.0) as u32;
+    (side(width), side(height))
+}
+
+/// A monitor's size and place in Hyprland's units: its pixels over its
+/// scale, turned when the monitor is turned a quarter.
+fn monitor_area(monitor: &serde_json::Value) -> Option<(i64, i64, u32, u32)> {
+    let scale = monitor["scale"].as_f64().filter(|s| *s > 0.0)?;
+    let (mut width, mut height) = (monitor["width"].as_f64()? / scale, monitor["height"].as_f64()? / scale);
+    if monitor["transform"].as_u64().is_some_and(|t| t % 2 == 1) {
+        std::mem::swap(&mut width, &mut height);
+    }
+    Some((monitor["x"].as_i64()?, monitor["y"].as_i64()?, width.round() as u32, height.round() as u32))
+}
+
 /// Whether this file is the pipe of a `multiplex screen` or `multiplex
 /// mic` that is gone (one that was killed could not remove its own).
 fn left_behind(name: &str, running: impl Fn(u32) -> bool) -> bool {
@@ -118,7 +148,7 @@ fn player_of(pipe: &Path) -> Option<u32> {
 /// keeps its size (as long on its longer side as it was, so a window the
 /// user made bigger stays bigger). A window that is tiled or fills the
 /// screen is left to Hyprland.
-fn reshape(session: &Session, pipe: &Path, picture: (u32, u32)) -> Result<()> {
+fn reshape(session: &Session, pipe: &Path, picture: (u32, u32), first: bool) -> Result<()> {
     let pid = player_of(pipe).ok_or_else(|| anyhow!("the player was not found"))?;
     let windows = session.json("clients")?;
     let window = windows.as_array().and_then(|all| all.iter().find(|w| w["pid"].as_u64() == Some(u64::from(pid)))).ok_or_else(|| anyhow!("the window was not found"))?;
@@ -126,6 +156,16 @@ fn reshape(session: &Session, pipe: &Path, picture: (u32, u32)) -> Result<()> {
         return Ok(());
     }
     let side = |i: usize| window["size"][i].as_u64().and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
+    if first {
+        // The first picture: as large as the screen allows, in the middle.
+        let monitors = session.json("monitors")?;
+        let area = monitors.as_array().and_then(|all| all.iter().find(|m| m["id"] == window["monitor"])).and_then(monitor_area);
+        let Some((x, y, room_width, room_height)) = area else { return Ok(()) };
+        let (width, height) = fitted(picture, (room_width, room_height));
+        session.dispatch_either(&format!(r#"hl.dsp.window.resize({{ x = {width}, y = {height}, relative = false, window = "pid:{pid}" }})"#), ("resizewindowpixel", &format!("exact {width} {height},pid:{pid}")))?;
+        let (left, top) = (x + i64::from(room_width.saturating_sub(width) / 2), y + i64::from(room_height.saturating_sub(height) / 2));
+        return session.dispatch_either(&format!(r#"hl.dsp.window.move({{ x = {left}, y = {top}, relative = false, window = "pid:{pid}" }})"#), ("movewindowpixel", &format!("exact {left} {top},pid:{pid}")));
+    }
     let long_side = side(0).max(side(1));
     let (width, height) = window_size(picture, if long_side == 0 { LONG_SIDE } else { long_side });
     if (width, height) == (side(0), side(1)) {
@@ -192,6 +232,11 @@ pub fn run(args: &[&str]) -> Result<()> {
     };
     let mut watch = SizeWatch::default();
     let mut shape: Option<(u32, u32)> = None;
+    // The window may not be there yet when the first picture is: sizing it
+    // is tried again, now and then, for a while.
+    let began = std::time::Instant::now();
+    let mut sized = false;
+    let mut tried: Option<std::time::Instant> = None;
     let result = pump(
         |piece| {
             // The window was closed: that is how the user stops it here.
@@ -202,11 +247,17 @@ pub fn run(args: &[&str]) -> Result<()> {
             // The first one the player sizes its window for; a new one
             // means the phone was turned.
             for size in watch.feed(piece) {
-                if shape.is_some_and(|before| before != size) {
+                if sized && shape.is_some_and(|before| before != size) {
                     // If it cannot be done the picture still shows, with bars.
-                    let _ = reshape(&session, &pipe, size);
+                    let _ = reshape(&session, &pipe, size, false);
                 }
                 shape = Some(size);
+            }
+            if let Some(size) = shape.filter(|_| !sized && began.elapsed() < Duration::from_secs(10)) {
+                if tried.is_none_or(|at| at.elapsed() >= Duration::from_millis(250)) {
+                    tried = Some(std::time::Instant::now());
+                    sized = reshape(&session, &pipe, size, true).is_ok();
+                }
             }
             Ok(true)
         },
@@ -245,6 +296,19 @@ mod tests {
         // Square, and nonsense, do no harm.
         assert_eq!(window_size((1000, 1000), 900), (900, 900));
         assert_eq!(window_size((0, 0), 900), (1, 1));
+    }
+
+    #[test]
+    fn the_first_picture_gets_most_of_the_screen() {
+        // A phone upright on a 1920x1200 laptop at 1.6: 90 % of its height.
+        assert_eq!(fitted((1072, 2336), (1200, 750)), (310, 675));
+        // Turned, the width is what limits it.
+        assert_eq!(fitted((2336, 1072), (1200, 750)), (1080, 496));
+        assert_eq!(fitted((0, 0), (1200, 750)), (1, 1));
+        let laptop = serde_json::json!({"width": 1920, "height": 1200, "scale": 1.6, "transform": 2, "x": 0, "y": 0});
+        assert_eq!(monitor_area(&laptop), Some((0, 0, 1200, 750)));
+        let turned = serde_json::json!({"width": 2560, "height": 1440, "scale": 1.0, "transform": 1, "x": 1200, "y": 0});
+        assert_eq!(monitor_area(&turned), Some((1200, 0, 1440, 2560)));
     }
 
     #[test]

@@ -283,10 +283,15 @@ class ScreenCastService : Service() {
             live?.adjust(bitrate, keyFrame)
         }
 
-        /** The screen scaled so its long side is at most 1600, in sizes an encoder takes. */
+        /**
+         * The screen at its own sharpness (scaled only past 2400 on its long
+         * side), in sizes an encoder takes: whole blocks of 16, never larger
+         * than the screen. Shrinking a phone's screen first made its text
+         * unreadable in the window.
+         */
         fun sized(width: Int, height: Int): Pair<Int, Int> {
-            val scale = minOf(1.0, 1600.0 / maxOf(width, height))
-            fun even(v: Double) = (Math.round(v / 16.0) * 16).toInt().coerceAtLeast(16)
+            val scale = minOf(1.0, 2400.0 / maxOf(width, height))
+            fun even(v: Double) = ((v / 16.0).toInt() * 16).coerceAtLeast(16)
             return even(width * scale) to even(height * scale)
         }
     }
