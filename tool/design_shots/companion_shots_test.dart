@@ -19,7 +19,7 @@ import 'package:multiplex/companion/companion_service.dart';
 import 'package:multiplex/companion/companion_settings.dart';
 import 'package:multiplex/companion/github_sign_in.dart';
 import 'package:multiplex/companion/live_sessions.dart';
-import 'package:multiplex/companion/memory_history.dart';
+import 'package:multiplex/companion/hindsight.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
@@ -34,11 +34,11 @@ import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/github_sign_in_dialog.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
-import 'package:multiplex/ui/companion/memory_history_screen.dart';
-import 'package:multiplex/ui/companion/memory_setup_screen.dart';
+import 'package:multiplex/ui/companion/hindsight_memory_screen.dart';
+import 'package:multiplex/ui/companion/hindsight_setup_screen.dart';
 import 'package:multiplex/ui/companion/pair_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
-import 'package:multiplex/ui/companion/shared_memory_screen.dart';
+import 'package:multiplex/ui/companion/sessions_hub_screen.dart';
 import 'package:multiplex/ui/computers/computer_screen.dart';
 import 'package:multiplex/ui/files/files_screen.dart';
 import 'package:multiplex/ui/hosts/host_editor_screen.dart';
@@ -83,6 +83,7 @@ ExecOutput _json(Object o) => ExecOutput(stdout: jsonEncode(o), stderr: '', exit
 /// An Omarchy computer with the agent, as the screens see it.
 Future<ExecOutput> _omarchy(String c) async {
   if (c.contains('inbox wait')) return Completer<ExecOutput>().future;
+  if (c.contains('hindsight status')) return _json(_hindsight);
   if (c.contains(' status')) {
     return _json({
       'ok': true,
@@ -96,13 +97,13 @@ Future<ExecOutput> _omarchy(String c) async {
       'tools': ['claude', 'codex'],
       'config': {'tmux': true},
       'pending': 0,
+      'hindsight': {'configured': true, 'server': _hsUrl, 'bank': 'amir', 'wired': _hindsight['wired']},
     });
   }
   if (c.endsWith(' tools')) return _json({'ok': true, 'tools': _tools});
   if (c.endsWith(' tmux')) return _json({'ok': true, 'tmux': true, 'tmux_missing': false, 'rc_files': <String>[]});
   if (c.endsWith(' live')) return _json({'ok': true, 'sessions': _running()});
   if (c.contains(' screen ')) return _json({'ok': true, 'text': _screen});
-  if (c.endsWith(' shared get')) return _json({'ok': true, 'text': _shared});
   if (c.contains("desktop 'themes'")) {
     return _json({
       'ok': true,
@@ -133,8 +134,6 @@ Future<ExecOutput> _omarchy(String c) async {
       ],
     });
   }
-  if (c.contains(' history ')) return _json({'ok': true, 'versions': _versions()});
-  if (c.contains(' show ')) return _json(_memoryFile);
   return _json({'ok': true});
 }
 
@@ -200,15 +199,62 @@ const _screen =
     '╰──────────────────────────────────────────────╯\n'
     '  ? for shortcuts\n';
 
-const _shared =
-    '# Shared with every AI\n'
-    '\n'
-    '- I am Amir; answer briefly, no emojis.\n'
-    '- Commit only as molotovgit; never add AI credit lines.\n'
-    '- Run flutter inside a memory-capped unit; the PC has 7 GB.\n'
-    '- Never change CPU or GPU clocks.\n';
+const _hsUrl = 'http://100.103.245.57:8888';
 
-const _projectMemory = 'claude/projects/~-Work-multiplex/memory/MEMORY.md';
+/// What `hindsight status` says on omarchy: Claude Code, Codex and
+/// opencode share the memory.
+const _hindsight = {
+  'ok': true,
+  'configured': true,
+  'server': _hsUrl,
+  'bank': 'amir',
+  'token': true,
+  'private': true,
+  'tools': [
+    {'id': 'claude', 'label': 'Claude Code', 'installed': true, 'supported': true, 'wired': true},
+    {'id': 'codex', 'label': 'Codex', 'installed': true, 'supported': true, 'wired': true},
+    {'id': 'gemini', 'label': 'Gemini CLI', 'installed': true, 'supported': false, 'wired': false},
+    {'id': 'opencode', 'label': 'opencode', 'installed': true, 'supported': true, 'wired': true},
+  ],
+  'wired': ['claude', 'codex', 'opencode'],
+};
+
+/// The Hindsight server, as the phone's Memory screen sees it.
+Future<HindsightReply> _hindsightServer(String method, Uri uri, {String? token, Map<String, dynamic>? body}) async {
+  final now = DateTime.now().toUtc();
+  String at(int minutes) => now.subtract(Duration(minutes: minutes)).toIso8601String();
+  Map<String, dynamic> m(String text, String context, int minutes, List<String> tags) =>
+      {'id': text.hashCode.toString(), 'text': text, 'context': context, 'mentioned_at': at(minutes), 'tags': tags};
+  final memories = [
+    m('Commit only as molotovgit; never add AI credit lines to commits or PRs.', 'Claude Code memory note', 12, ['github', 'from:omarchy']),
+    m('The PC has about 7 GB of RAM: run tests one at a time, flutter test with --concurrency=1.', 'Claude Code memory note', 45, ['from:omarchy']),
+    m('Multiplex design screens live in ~/Documents/multiplex-screens.pen, lane "Companion".', 'Codex session', 130, ['multiplex', 'from:laptop']),
+    m('The classa VPS is root@95.111.240.187, Ubuntu 24.04; reach it with `ssh classa`.', 'opencode session', 600, ['classa', 'from:pekka']),
+    m('Never change CPU or GPU clocks on this machine.', 'Added from the Multiplex app', 1500, ['from:multiplex-phone']),
+  ];
+  return switch (uri.path) {
+    final p when p.endsWith('/memories/recall') => (status: 200, json: {'results': memories.sublist(0, 3)}),
+    final p when p.endsWith('/memories/list') => (status: 200, json: {'items': memories, 'total': 658}),
+    final p when p.endsWith('/memories') => (status: 200, json: {'success': true, 'operation_id': 'op'}),
+    final p when p.endsWith('/operations') => (
+      status: 200,
+      json: {
+        'operations': [
+          if (uri.queryParameters['status'] != 'pending') ...[
+            {'id': 'o1', 'operation_type': 'retain', 'status': 'processing', 'created_at': at(1), 'items_count': 11, 'document_id': 'conversation:16a0a90b', 'progress': {'stage': 'storing'}},
+          ],
+          if (uri.queryParameters['status'] != 'processing') ...[
+            {'id': 'o2', 'operation_type': 'retain', 'status': 'pending', 'created_at': at(0), 'items_count': 1, 'document_id': 'multiplex-phone:1765'},
+            {'id': 'o3', 'operation_type': 'consolidation', 'status': 'pending', 'created_at': at(3), 'items_count': 1},
+          ],
+        ],
+      },
+    ),
+    '/health' => (status: 200, json: {'status': 'healthy'}),
+    '/v1/default/banks' => (status: 200, json: {'banks': [{'bank_id': 'amir'}]}),
+    _ => (status: 404, json: null),
+  };
+}
 
 /// Connections already open, for the Sessions tab.
 class _Open extends SessionManager {
@@ -251,62 +297,6 @@ class _Linked implements SshSession {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-/// Memory versions over two days from three computers, newest first.
-List<Map<String, dynamic>> _versions() {
-  final today = DateUtils.dateOnly(DateTime.now());
-  Map<String, dynamic> v(String short, DateTime t, String machine, List<(String, String)> files) => {
-    'rev': '$short${'0' * 33}',
-    'short': short,
-    'time': t.millisecondsSinceEpoch ~/ 1000,
-    'machine': machine,
-    'message': 'Memory from $machine',
-    'files': [
-      for (final (path, change) in files) {'path': path, 'change': change},
-    ],
-  };
-  return [
-    v('9f3c2a1', today.add(const Duration(hours: 14, minutes: 32)), 'laptop', [
-      ('claude/CLAUDE.md', 'M'),
-      (_projectMemory, 'M'),
-      ('sessions/5d1e0c7a.json', 'A'),
-    ]),
-    v('4be81d0', today.add(const Duration(hours: 11, minutes: 5)), 'omarchy', [(_projectMemory, 'M')]),
-    v('c27a9e4', today.add(const Duration(hours: 9, minutes: 48)), 'classa', [
-      ('claude/projects/~-srv-recruiting/memory/MEMORY.md', 'A'),
-    ]),
-    v('7d05b3f', today.subtract(const Duration(hours: 3, minutes: 20)), 'omarchy', [
-      ('claude/CLAUDE.md', 'M'),
-      ('claude/agents/reviewer.md', 'D'),
-      ('claude/projects/~-Work-multiplex/memory/tunnels.md', 'A'),
-    ]),
-    v('1a6f9c8', today.subtract(const Duration(hours: 7, minutes: 41)), 'laptop', [
-      (_projectMemory, 'A'),
-      ('sessions/2b9e41f3.json', 'M'),
-    ]),
-  ];
-}
-
-const _memoryFile = {
-  'ok': true,
-  'rev': '4be81d0',
-  'path': _projectMemory,
-  'exists': true,
-  'truncated': false,
-  'text':
-      '# multiplex\n\n- Flutter app with a Rust core (flutter_rust_bridge).\n'
-      '- Run flutter inside a memory-capped unit; the PC has 7 GB.\n'
-      '- Companion agent: companion/agent/multiplex_agent.py.\n'
-      '- Sync index lives in SQLite, one file per hub.\n',
-  'diff':
-      'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,5 +1,6 @@\n # multiplex\n \n'
-      ' - Flutter app with a Rust core (flutter_rust_bridge).\n'
-      '-- Run flutter directly.\n'
-      '+- Run flutter inside a memory-capped unit; the PC has 7 GB.\n'
-      ' - Companion agent: companion/agent/multiplex_agent.py.\n'
-      '-- Sync index lives in Postgres.\n'
-      '+- Sync index lives in SQLite, one file per hub.\n',
-};
-
 Future<void> _loadFonts() async {
   final sdk = Platform.environment['FLUTTER_ROOT'] ?? '${Platform.environment['HOME']}/development/flutter';
   final material = '$sdk/bin/cache/artifacts/material_fonts';
@@ -345,7 +335,14 @@ void main() {
     ]) {
       store.saveHost(Host(id: id, label: label, address: address, username: user));
     }
-    store.updateCompanion(const CompanionSettings(onboarded: true).withMachine('h1'));
+    store.updateCompanion(
+      const CompanionSettings(
+        onboarded: true,
+        hindsightUrl: _hsUrl,
+        hindsightKey: 'key',
+        hindsightMachines: ['h1'],
+      ).withMachine('h1'),
+    );
     sessions = SessionManager(store);
     companion = CompanionService(store, sessions, notify: (_) async {}, pollGap: Duration.zero);
   });
@@ -440,14 +437,56 @@ void main() {
   };
   final sudo = {'id': 's1aaaa', 'kind': 'sudo', 'machine': 'omarchy', 'created': 3, 'command': 'pacman -Syu'};
 
-  testWidgets('memory setup · GitHub', (tester) async {
+  testWidgets('AI memory setup · first run', (tester) async {
     store.updateCompanion(const CompanionSettings());
     await shot(
       tester,
-      'c01-memory-setup-github',
-      MemorySetupScreen(keys: _Keys(), firstRun: true),
+      'c50-memory-setup',
+      const HindsightSetupScreen(firstRun: true, send: _hindsightServer),
       act: () async {
-        await tester.enterText(find.byType(TextField).first, 'molotovgit/claude-memory');
+        await tester.enterText(find.byKey(const ValueKey('hindsight-url')), _hsUrl);
+        await tester.enterText(find.byKey(const ValueKey('hindsight-key')), 'hs-0123456789abcdef');
+        await tester.tap(find.text('Test connection'));
+        await tester.pumpAndSettle();
+        FocusManager.instance.primaryFocus?.unfocus();
+      },
+    );
+  });
+
+  for (final (i, name, tab) in [(0, 'c51-memory-search', 'Search'), (1, 'c52-memory-recent', 'Recent'), (2, 'c53-memory-add', 'Add'), (3, 'c54-memory-pending', 'Pending')]) {
+    testWidgets('memory · $tab', (tester) async {
+      await shot(
+        tester,
+        name,
+        HindsightMemoryScreen(
+          client: HindsightClient(url: _hsUrl, apiKey: 'key', bank: 'amir', send: _hindsightServer),
+          initialTab: i,
+        ),
+        act: switch (i) {
+          0 => () async {
+            await tester.enterText(find.byType(TextField), 'how do I run the tests');
+            await tester.testTextInput.receiveAction(TextInputAction.search);
+            await tester.pumpAndSettle();
+            FocusManager.instance.primaryFocus?.unfocus();
+          },
+          2 => () async {
+            await tester.enterText(find.byType(TextField).last, 'Releases go out on Fridays after the tests pass on CI.');
+            FocusManager.instance.primaryFocus?.unfocus();
+          },
+          _ => null,
+        },
+      );
+    });
+  }
+
+  testWidgets('sessions hub · GitHub', (tester) async {
+    store.updateCompanion(const CompanionSettings());
+    await shot(
+      tester,
+      'c01-sessions-hub-github',
+      SessionsHubScreen(keys: _Keys()),
+      act: () async {
+        await tester.enterText(find.byType(TextField).first, 'molotovgit/ai-sessions');
         await tester.tap(find.text('Continue'));
         await tester.pumpAndSettle();
         FocusManager.instance.primaryFocus?.unfocus();
@@ -455,12 +494,12 @@ void main() {
     );
   });
 
-  testWidgets('memory setup · server', (tester) async {
+  testWidgets('sessions hub · server', (tester) async {
     store.updateCompanion(const CompanionSettings(hubHostId: 'h2'));
     await shot(
       tester,
-      'c02-memory-setup-server',
-      MemorySetupScreen(keys: _Keys(), firstRun: true),
+      'c02-sessions-hub-server',
+      SessionsHubScreen(keys: _Keys()),
       act: () => tester.tap(find.text('Your server')),
     );
   });
@@ -469,7 +508,7 @@ void main() {
     await shot(tester, 'c25-key-creator', const KeyCreatorScreen(tools: NativeKeyTools()));
   });
 
-  testWidgets('memory setup · GitHub code', (tester) async {
+  testWidgets('sessions hub · GitHub code', (tester) async {
     store.updateCompanion(const CompanionSettings());
     final signIn = GitHubSignIn(
       send: (method, uri, {token, form, json}) async => (
@@ -486,12 +525,12 @@ void main() {
     );
     await shot(
       tester,
-      'c24-memory-setup-github-code',
-      MemorySetupScreen(keys: _Keys(), firstRun: true),
+      'c24-sessions-hub-github-code',
+      SessionsHubScreen(keys: _Keys()),
       act: () async {
         unawaited(
           showDialog<void>(
-            context: tester.element(find.byType(MemorySetupScreen)),
+            context: tester.element(find.byType(SessionsHubScreen)),
             builder: (_) => TickerMode(
               enabled: false,
               child: GitHubSignInDialog(publicKey: 'ssh-ed25519 AAAA', signIn: signIn),
@@ -588,45 +627,19 @@ void main() {
     );
   });
 
-  testWidgets('memory history', (tester) async {
-    await shot(
-      tester,
-      'c11-memory-history',
-      MemoryHistoryScreen(agent: CompanionAgent(_omarchy), machineName: 'omarchy', unlock: _Unlock()),
-    );
-  });
-
-  final older = MemoryVersion.fromJson(_versions()[1]);
-
-  testWidgets('memory history · version', (tester) async {
-    await shot(
-      tester,
-      'c12-memory-version',
-      MemoryVersionScreen(agent: CompanionAgent(_omarchy), version: MemoryVersion.fromJson(_versions()[3])),
-    );
-  });
-
-  testWidgets('memory history · file diff', (tester) async {
-    await shot(
-      tester,
-      'c13-memory-file-diff',
-      MemoryFileScreen(agent: CompanionAgent(_omarchy), version: older, file: older.files.single, unlock: _Unlock()),
-    );
-  });
-
   testWidgets('AI tab · first steps', (tester) async {
     store.updateCompanion(const CompanionSettings());
     await shot(tester, 'c14-ai-tab-first-steps', const AiHomeScreen());
   });
 
   testWidgets('AI tab · in use', (tester) async {
-    store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
+    store.updateCompanion(store.companion.copyWith(hub: SessionsHub.github, repository: 'molotovgit/ai-sessions'));
     ask([question], status: true);
     await shot(tester, 'c15-ai-tab', const AiHomeScreen());
   });
 
   testWidgets('AI tab · add a computer', (tester) async {
-    store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
+    store.updateCompanion(store.companion.copyWith(hub: SessionsHub.github, repository: 'molotovgit/ai-sessions'));
     await shot(
       tester,
       'c16-add-computer',
@@ -642,11 +655,6 @@ void main() {
   testWidgets('running AIs', (tester) async {
     await shot(tester, 'c18-running-ais', LiveSessionsScreen(agent: CompanionAgent(_omarchy), machineName: 'omarchy'));
     await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('shared memory', (tester) async {
-    companion.watch('s', 'h1', CompanionAgent(_omarchy));
-    await shot(tester, 'c20-shared-memory', const SharedMemoryScreen());
   });
 
   testWidgets('pair a computer', (tester) async {
@@ -815,7 +823,7 @@ void main() {
 
   testWidgets('AI tab · a computer with the full program', (tester) async {
     pairedByProgram();
-    store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'molotovgit/claude-memory'));
+    store.updateCompanion(store.companion.copyWith(hub: SessionsHub.github, repository: 'molotovgit/ai-sessions'));
     ask([], status: true);
     await shot(tester, 'c21-ai-tab-computer', const AiHomeScreen(), act: () => tester.scrollUntilVisible(find.text('Add a computer'), 200));
   });
