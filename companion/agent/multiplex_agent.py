@@ -1001,7 +1001,9 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
                 write_session_meta(cfg, path, src)
     in_hub = hub_files(cfg)
     for path in manifest - set(local):
-        if path in in_hub and wanted_locally(path, cfg):
+        # Only a file that is gone was deleted here; one merely older than
+        # `days` stays in the hub, or the other machines would delete it.
+        if path in in_hub and wanted_locally(path, cfg) and not hub_to_local(path).exists():
             # It was here last time and is gone now: deleted on this machine.
             remove_hub(path)
             changed += 1

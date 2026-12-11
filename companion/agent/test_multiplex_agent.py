@@ -190,6 +190,22 @@ class SyncTest(Base):
         self.assertFalse((self.b.claude / ".credentials.json").exists())
         self.assertFalse((self.b.claude / "settings.json").exists())
 
+    def test_a_session_too_old_to_sync_here_is_not_deleted_elsewhere(self):
+        # beta works on a session; alpha has a copy, then is off for weeks.
+        self.add_session(self.b)
+        self.b.sync()
+        self.a.sync()
+        copy = self.a.project("Work/app") / "1234abcd-0000.jsonl"
+        self.assertTrue(copy.exists())
+        old = time.time() - 60 * 86400
+        os.utime(copy, (old, old))
+        self.a.sync(days=7)
+        # beta's original is recent but unchanged since its last sync.
+        result = self.b.sync()
+        self.assertTrue(result["ok"], result)
+        self.assertTrue((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
+        self.assertTrue(copy.exists())
+
     def test_changed_here_deleted_there_keeps_the_change(self):
         self.add_session(self.a)
         self.a.sync()
