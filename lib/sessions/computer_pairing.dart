@@ -26,6 +26,21 @@ class ComputerPairing {
   /// The name of the key that is this phone's identity on paired computers.
   static const phoneKeyName = 'This phone';
 
+  /// The saved entry for the computer [info] is from, if it was added
+  /// before (by this program, by pair.sh or by hand): first one whose
+  /// address is pinned to the same host key, a computer before a plain
+  /// server; else one with the same name and user. The name alone is not
+  /// enough: two Omarchy installs are both "omarchy".
+  static Host? savedComputer(Iterable<Host> hosts, Iterable<KnownHost> knownHosts, PairingInfo info, String fingerprint) {
+    bool sameKey(Host h) => knownHosts.any((k) => k.host == h.address && k.port == h.port && k.fingerprint == fingerprint);
+    final byKey = hosts.where(sameKey).toList();
+    return byKey.where((h) => h.computer).firstOrNull ??
+        byKey.firstOrNull ??
+        hosts
+            .where((h) => h.label == info.name && h.username == info.user && (h.computer || info.addresses.contains(h.address)))
+            .firstOrNull;
+  }
+
   /// Reads a code without pairing yet; throws with a sentence for the user.
   PairingInfo read(String code) => pairingRead(code: code);
 
@@ -77,10 +92,7 @@ class ComputerPairing {
     }
 
     final home = info.addresses.firstOrNull;
-    // The same computer paired before, by this program or by pair.sh.
-    final known = _store.hosts
-        .where((h) => h.label == info.name && (h.computer || (h.username == info.user && info.addresses.contains(h.address))))
-        .firstOrNull;
+    final known = savedComputer(_store.hosts, _store.knownHosts, info, hostKey.fingerprint);
     final host = (known ?? Host(id: VaultStore.newId(), label: info.name, address: '')).copyWith(
       // Without a home-network address the computer is reached over Tailscale only.
       address: home ?? info.tailscale!,
