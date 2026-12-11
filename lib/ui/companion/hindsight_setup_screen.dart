@@ -170,6 +170,7 @@ class _HindsightSetupScreenState extends State<HindsightSetupScreen> {
               decoration: InputDecoration(
                 labelText: 'API key',
                 helperText: 'Kept encrypted on this phone; computers get it as a private file',
+                helperMaxLines: 2,
                 suffixIcon: IconButton(
                   tooltip: _showKey ? 'Hide' : 'Show',
                   icon: Icon(_showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined),
@@ -187,6 +188,7 @@ class _HindsightSetupScreenState extends State<HindsightSetupScreen> {
               decoration: const InputDecoration(
                 labelText: 'Bank',
                 helperText: 'One bank for every computer, so they all share the memory',
+                helperMaxLines: 2,
               ),
               onChanged: _edited,
             ),
