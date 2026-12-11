@@ -4,6 +4,7 @@ import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
 import 'package:multiplex/sessions/connect_flow.dart';
 import 'package:multiplex/sessions/shell_launch.dart';
+import 'package:multiplex/src/rust/api/ssh_types.dart';
 
 import 'security/fakes.dart';
 
@@ -57,12 +58,18 @@ void main() {
       expect(connector.attempts.map((o) => '${o.host} ${o.viaTailscale}'), ['desk true', '192.168.0.10 false']);
     });
 
-    test('only the home network when Tailscale is not signed in', () async {
+    test("without the app's own Tailscale: the home network, then the Tailscale name over the phone's network", () async {
+      // The Tailscale app (a VPN on the phone) makes the name reachable
+      // without the app's own node.
       store.saveHost(desk);
-      final connector = FakeConnector();
+      final connector = FakeConnector([
+        const ConnectError.network(host: '192.168.0.10', port: 22, message: 'unreachable'),
+        const ConnectError.network(host: 'desk', port: 22, message: 'no such name'),
+      ]);
       final flow = ConnectFlow(store, const SilentPrompter(), unlock: FakeUnlock(), connector: connector.call, tailscaleUsable: () async => false);
-      await expectLater(flow.connect(desk), throwsA(isA<ConnectFailure>()));
-      expect(connector.attempts.map((o) => '${o.host} ${o.viaTailscale}'), ['192.168.0.10 false']);
+      // When both fail, the home network's reason is the one shown.
+      await expectLater(flow.connect(desk), throwsA(isA<ConnectFailure>().having((f) => f.title, 'title', contains('192.168.0.10'))));
+      expect(connector.attempts.map((o) => '${o.host} ${o.viaTailscale}'), ['192.168.0.10 false', 'desk false']);
     });
 
     test('the pairing fields survive a save and load', () {

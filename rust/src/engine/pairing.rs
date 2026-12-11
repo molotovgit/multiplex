@@ -59,6 +59,24 @@ fn one_time_key(code: &PairingCode) -> Result<String, PairError> {
     Ok(key.to_openssh(LineEnding::LF).map_err(|e| PairError::Other(e.to_string()))?.to_string())
 }
 
+/// Where to reach the computer, in order, each with whether it goes through
+/// the app's own Tailscale node. With that node up, the tailnet name comes
+/// first. Without it, the name is still tried last over the phone's own
+/// network: the Tailscale app, as a VPN on the phone, reaches it there.
+fn routes(code: &PairingCode, tailscale_ready: bool) -> Vec<(String, bool)> {
+    let mut routes: Vec<(String, bool)> = Vec::new();
+    if let (true, Some(name)) = (tailscale_ready, &code.t) {
+        routes.push((name.clone(), true));
+    }
+    routes.extend(code.a.iter().map(|a| (a.clone(), false)));
+    if let (false, Some(name)) = (tailscale_ready, &code.t) {
+        if !code.a.contains(name) {
+            routes.push((name.clone(), false));
+        }
+    }
+    routes
+}
+
 /// Registers `phone_key` (an OpenSSH public key line) on the computer the
 /// code is from. Tailscale is tried first when `tailscale_ready` (it works
 /// from anywhere and goes direct on the home network), then the
@@ -69,13 +87,7 @@ pub async fn register(code: &PairingCode, phone_key: &str, phone_name: &str, tai
     RegisterRequest::parse(&request.command_line())?;
     let private_key = one_time_key(code)?;
 
-    let mut routes: Vec<(String, bool)> = Vec::new();
-    if let (true, Some(name)) = (tailscale_ready, &code.t) {
-        routes.push((name.clone(), true));
-    }
-    routes.extend(code.a.iter().map(|a| (a.clone(), false)));
-
-    for (address, via_tailscale) in routes {
+    for (address, via_tailscale) in routes(code, tailscale_ready) {
         let options = ConnectOptions {
             host: address.clone(),
             port: code.p,
@@ -111,4 +123,45 @@ pub async fn register(code: &PairingCode, phone_key: &str, phone_name: &str, tai
         return Ok(Paired { computer: reply.computer, address, via_tailscale, features: reply.features, phone_name: request.name.clone() });
     }
     Err(PairError::Unreachable { name: code.n.clone() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(addresses: &[&str], tailnet: Option<&str>) -> PairingCode {
+        PairingCode {
+            v: 1,
+            id: "id".into(),
+            n: "desk".into(),
+            u: "me".into(),
+            p: 22,
+            a: addresses.iter().map(|a| a.to_string()).collect(),
+            t: tailnet.map(str::to_owned),
+            h: String::new(),
+            k: String::new(),
+            x: 0,
+            m: None,
+        }
+    }
+
+    fn shown(routes: Vec<(String, bool)>) -> Vec<String> {
+        routes.into_iter().map(|(a, ts)| format!("{a} {ts}")).collect()
+    }
+
+    #[test]
+    fn the_apps_tailscale_goes_first() {
+        assert_eq!(shown(routes(&code(&["192.168.0.10"], Some("desk")), true)), ["desk true", "192.168.0.10 false"]);
+    }
+
+    #[test]
+    fn without_it_the_tailnet_name_is_tried_last_over_the_phones_network() {
+        assert_eq!(shown(routes(&code(&["192.168.0.10"], Some("desk")), false)), ["192.168.0.10 false", "desk false"]);
+    }
+
+    #[test]
+    fn no_tailnet_name_means_home_addresses_only() {
+        assert_eq!(shown(routes(&code(&["192.168.0.10"], None), false)), ["192.168.0.10 false"]);
+        assert_eq!(shown(routes(&code(&["192.168.0.10"], None), true)), ["192.168.0.10 false"]);
+    }
 }

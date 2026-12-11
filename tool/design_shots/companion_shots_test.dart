@@ -18,7 +18,6 @@ import 'package:multiplex/companion/companion_scope.dart';
 import 'package:multiplex/companion/companion_service.dart';
 import 'package:multiplex/companion/companion_settings.dart';
 import 'package:multiplex/companion/github_sign_in.dart';
-import 'package:multiplex/companion/live_sessions.dart';
 import 'package:multiplex/companion/hindsight.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';

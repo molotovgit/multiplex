@@ -83,9 +83,12 @@ class ConnectFlow {
   static const _timeoutSecs = 20;
 
   /// Connects to [host]. A paired computer has two routes: Tailscale when
-  /// the phone's Tailscale is signed in (it works from anywhere and goes
+  /// the app's own Tailscale is signed in (it works from anywhere and goes
   /// direct on the home network), and its home-network address otherwise,
-  /// or when the Tailscale route does not answer.
+  /// or when the Tailscale route does not answer. Without the app's own
+  /// Tailscale, the Tailscale name is still tried over the phone's network
+  /// after the home address: the Tailscale app, as a VPN on the phone,
+  /// reaches it there.
   Future<SshSession> connect(Host host) async {
     final tailnet = host.tailscaleName;
     if (tailnet == null || tailnet.isEmpty || host.viaTailscale) return _connectOnce(host);
@@ -95,8 +98,18 @@ class ConnectFlow {
       } on ConnectFailure {
         // The computer is not on the tailnet right now: try it at home.
       }
+      return _connectOnce(host);
     }
-    return _connectOnce(host);
+    try {
+      return await _connectOnce(host);
+    } on ConnectFailure catch (atHome) {
+      try {
+        return await _connectOnce(host.copyWith(address: tailnet));
+      } on ConnectFailure {
+        // The home network's reason says more than a name that did not resolve.
+        throw atHome;
+      }
+    }
   }
 
   Future<SshSession> _connectOnce(Host host) async {
