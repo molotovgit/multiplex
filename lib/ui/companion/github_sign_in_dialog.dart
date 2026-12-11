@@ -6,7 +6,7 @@ import '../../companion/github_sign_in.dart';
 import '../common/widgets.dart';
 import '../settings/settings_widgets.dart';
 
-/// Signs in to GitHub with a short code, then makes the private memory
+/// Signs in to GitHub with a short code, then makes the private sessions
 /// repository and gives it [publicKey]. Pops with owner/name, or null.
 class GitHubSignInDialog extends StatefulWidget {
   const GitHubSignInDialog({super.key, required this.publicKey, this.signIn, this.open});
@@ -89,7 +89,7 @@ class _GitHubSignInDialogState extends State<GitHubSignInDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const HelpText(
-            'Multiplex makes a private claude-memory repository in your account and gives it a key that '
+            'Multiplex makes a private repository (claude-memory) for your AI sessions and gives it a key that '
             'reaches only that repository. The sign-in is used once and not kept.',
           ),
           const SizedBox(height: 16),

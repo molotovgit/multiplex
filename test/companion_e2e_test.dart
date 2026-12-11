@@ -38,13 +38,18 @@ void main() {
   tearDown(() => root.delete(recursive: true));
 
   test(
-    'installs, syncs memory, tells the phone of a permission and relays sudo to it',
+    'installs, syncs sessions (not memory), tells the phone of a permission and relays sudo to it',
     () async {
       final script = File('companion/agent/multiplex_agent.py').readAsStringSync();
       final agent = CompanionAgent(run, script: script);
       expect(await agent.install(), isNotEmpty);
 
       File('$home/.claude/CLAUDE.md').writeAsStringSync('# be brief\n');
+      const sid = '5f2a9c1e-1111-2222-3333-444455556666';
+      final project = Directory('$home/.claude/projects/-work-app')..createSync(recursive: true);
+      File('${project.path}/$sid.jsonl').writeAsStringSync(
+        '${jsonEncode({'type': 'user', 'cwd': '/work/app', 'message': {'content': 'fix the login bug'}})}\n',
+      );
       final setup = await agent.setup(
         machine: 'omarchy',
         settings: const CompanionSettings(relay: RelayMode.always),
@@ -53,8 +58,14 @@ void main() {
         root: true,
       );
       expect(setup['ok'], isTrue, reason: '$setup');
-      final shown = await Process.run('git', ['--git-dir', hub, 'show', 'memory:claude/CLAUDE.md']);
-      expect(shown.stdout, '# be brief\n');
+      final tree = await Process.run('git', ['--git-dir', hub, 'ls-tree', '-r', '--name-only', 'memory']);
+      expect(tree.stdout, contains('$sid.jsonl.parts/'));
+      expect(tree.stdout, isNot(contains('CLAUDE.md')), reason: 'memory is Hindsight\'s, not the hub\'s');
+      // Hindsight is not set up on this computer yet; the agent says so.
+      final memory = await agent.hindsightStatus(offline: true);
+      expect((memory.configured, memory.hasKey), (false, false));
+      expect(memory.wired, isEmpty);
+      expect(memory.tools.map((t) => t.id), containsAll(['claude', 'codex', 'opencode', 'qwen', 'cursor']));
 
       final settings = jsonDecode(File('$home/.claude/settings.json').readAsStringSync()) as Map;
       expect((settings['hooks'] as Map).keys, containsAll(['SessionStart', 'Stop', 'PreToolUse', 'PermissionRequest']));
@@ -103,7 +114,7 @@ void main() {
       // Turning sync off is honoured.
       final off = await agent.setup(
         machine: 'omarchy',
-        settings: const CompanionSettings(memorySync: false),
+        settings: const CompanionSettings(syncSessions: false),
         remote: hub,
         hasKey: false,
         root: false,

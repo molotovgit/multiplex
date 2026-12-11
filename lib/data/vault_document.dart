@@ -57,7 +57,8 @@ class VaultDocument {
   /// Phone and server folders kept in step, per host.
   final List<SyncPair> syncPairs;
 
-  /// Claude memory sync, the question relay and the companion computers.
+  /// The AI memory server, sessions sync, the question relay and the
+  /// companion computers.
   CompanionSettings companion;
 
   /// A few handy commands so the snippets list is not empty on day one.

@@ -10,16 +10,18 @@ import '../../companion/companion_settings.dart';
 import '../../data/models.dart';
 import '../common/widgets.dart';
 import '../settings/settings_widgets.dart';
-import 'inbox_sheet.dart';
-import 'memory_setup_screen.dart';
 import '../computers/computer_screen.dart';
+import 'hindsight_memory_screen.dart';
+import 'hindsight_setup_screen.dart';
+import 'inbox_sheet.dart';
 import 'pair_screen.dart';
-import 'shared_memory_screen.dart';
+import 'sessions_hub_screen.dart';
 
 /// The AI tab: everything that makes this phone the companion of the
-/// user's computers, in the order it is set up and used. Memory backup
-/// first, then the computers that share it, then what the AI needs from
-/// the phone.
+/// user's computers, in the order it is set up and used: one guided flow.
+/// The shared AI memory (Hindsight) first, then the computers that use it,
+/// then carrying sessions between them, then what the AI needs from the
+/// phone.
 class AiHomeScreen extends StatefulWidget {
   const AiHomeScreen({super.key});
 
@@ -31,7 +33,7 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
   @override
   void initState() {
     super.initState();
-    // When each computer last synced, for the computer list.
+    // When each computer last synced and whether it uses the memory.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) CompanionScope.read(context)?.refreshStatuses().ignore();
     });
@@ -51,8 +53,19 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
       for (final h in store.hosts)
         if (h.computer || settings.isMachine(h.id)) h,
     ];
-    final withAi = computers.where((h) => settings.isMachine(h.id)).length;
-    final backedUp = settings.hub != MemoryHub.none;
+    final withAi = computers.where((h) => settings.isMachine(h.id)).toList();
+    // What a computer last said, else what was done from here.
+    bool usesMemory(String id) =>
+        companion.statuses[id]?.usesHindsight(settings.hindsightUrl, settings.hindsightBank) ??
+        settings.hindsightMachines.contains(id);
+    final memoryEverywhere = withAi.isNotEmpty && withAi.every((h) => usesMemory(h.id));
+    final steps = _GetStarted(
+      memory: settings.hasHindsight,
+      computers: withAi.length,
+      memoryEverywhere: memoryEverywhere,
+      sessions: settings.hub != SessionsHub.none,
+      firstWithoutMemory: withAi.where((h) => !usesMemory(h.id)).firstOrNull,
+    );
     return Scaffold(
       appBar: AppBar(title: const Text('AI')),
       body: RefreshIndicator(
@@ -62,10 +75,17 @@ class _AiHomeScreenState extends State<AiHomeScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.only(bottom: 96),
             children: [
-              if (!backedUp || computers.isEmpty) _GetStarted(backedUp: backedUp, computers: withAi),
+              if (!steps.allDone) steps,
               if (companion.pending.isNotEmpty) _Waiting(count: companion.pending.length),
-              _MemorySection(settings: settings, companion: companion),
-              _ComputersSection(computers: computers, aiOn: settings.isMachine, watching: companion.watching, statuses: companion.statuses),
+              _MemorySection(settings: settings),
+              _ComputersSection(
+                computers: computers,
+                aiOn: settings.isMachine,
+                watching: companion.watching,
+                statuses: companion.statuses,
+                usesMemory: usesMemory,
+              ),
+              _SessionsSection(settings: settings, companion: companion),
               _PhoneSection(settings: settings, companion: companion),
             ],
           ),
@@ -84,12 +104,35 @@ Future<void> _save(BuildContext context, CompanionService companion, CompanionSe
   }
 }
 
-/// The first steps, ticked off as they are done.
+/// The first steps, ticked off as they are done: the one guided flow from
+/// nothing to every computer sharing the memory.
 class _GetStarted extends StatelessWidget {
-  const _GetStarted({required this.backedUp, required this.computers});
+  const _GetStarted({
+    required this.memory,
+    required this.computers,
+    required this.memoryEverywhere,
+    required this.sessions,
+    this.firstWithoutMemory,
+  });
 
-  final bool backedUp;
+  /// The Hindsight server is set up in the app.
+  final bool memory;
+
+  /// Computers with AI set up.
   final int computers;
+
+  /// Every computer with AI uses the memory (as far as they have said).
+  final bool memoryEverywhere;
+
+  /// The sessions hub is set up.
+  final bool sessions;
+
+  /// The computer the third step opens.
+  final Host? firstWithoutMemory;
+
+  /// Continue work (step 4) is optional: the card goes once the memory is
+  /// everywhere, and the step stays in its own section.
+  bool get allDone => memory && computers > 0 && memoryEverywhere;
 
   @override
   Widget build(BuildContext context) {
@@ -109,23 +152,41 @@ class _GetStarted extends StatelessWidget {
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
                 child: HelpText(
-                  'Your AI tools\' memory is kept in one private place. Start work on any computer and carry on from '
+                  'One memory for all your AI tools, on every computer. Start work on any computer and carry on from '
                   'another, or answer them from this phone.',
                 ),
               ),
               _Step(
                 number: 1,
-                done: backedUp,
-                title: 'Back up your AI memory',
-                subtitle: 'On GitHub or your own server',
-                onTap: () => MemorySetupScreen.open(context),
+                done: memory,
+                title: 'Connect your AI memory',
+                subtitle: 'Your Hindsight server: address, API key, bank',
+                onTap: () => HindsightSetupScreen.open(context),
               ),
               _Step(
                 number: 2,
                 done: computers > 0,
                 title: 'Add a computer',
-                subtitle: 'Scan its QR code; it shares the memory and asks this phone',
+                subtitle: 'Scan its QR code; its AI then asks this phone',
                 onTap: () => _ComputersSection.pick(context),
+              ),
+              _Step(
+                number: 3,
+                done: memoryEverywhere,
+                title: 'Use the memory on your computers',
+                subtitle: memory && computers > 0
+                    ? 'Open each computer and tap "Use Hindsight"'
+                    : 'After steps 1 and 2',
+                onTap: memory && firstWithoutMemory != null
+                    ? () => ComputerScreen.open(context, firstWithoutMemory!)
+                    : null,
+              ),
+              _Step(
+                number: 4,
+                done: sessions,
+                title: 'Continue work across computers',
+                subtitle: 'Optional: keep AI sessions on GitHub or your server',
+                onTap: () => SessionsHubScreen.open(context),
               ),
             ],
           ),
@@ -183,8 +244,41 @@ class _Waiting extends StatelessWidget {
   );
 }
 
+/// The shared AI memory: the Hindsight server, and the memory itself.
 class _MemorySection extends StatelessWidget {
-  const _MemorySection({required this.settings, required this.companion});
+  const _MemorySection({required this.settings});
+
+  final CompanionSettings settings;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SectionHeader('Memory'),
+      ListTile(
+        leading: const Icon(Icons.psychology_outlined),
+        title: const Text('Memory'),
+        subtitle: Text(
+          settings.hasHindsight ? 'Search, browse and add · bank ${settings.hindsightBank}' : 'Connect your Hindsight server first',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        enabled: settings.hasHindsight,
+        onTap: () => HindsightMemoryScreen.open(context),
+      ),
+      ListTile(
+        leading: const Icon(Icons.dns_outlined),
+        title: const Text('Memory server'),
+        subtitle: Text(settings.hasHindsight ? 'Hindsight · ${settings.hindsightUrl}' : 'Not set up'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => HindsightSetupScreen.open(context),
+      ),
+    ],
+  );
+}
+
+/// Carrying AI sessions between computers ("Continue work").
+class _SessionsSection extends StatelessWidget {
+  const _SessionsSection({required this.settings, required this.companion});
 
   final CompanionSettings settings;
   final CompanionService companion;
@@ -192,49 +286,34 @@ class _MemorySection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hub = switch (settings.hub) {
-      MemoryHub.none => 'Not set up',
-      MemoryHub.github => 'GitHub · ${settings.repository}',
-      MemoryHub.vps => 'Your server · ${settings.hubPath}',
+      SessionsHub.none => 'Not set up',
+      SessionsHub.github => 'GitHub · ${settings.repository}',
+      SessionsHub.vps => 'Your server · ${settings.hubPath}',
     };
+    final ready = settings.hub != SessionsHub.none;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeader('Memory'),
+        const SectionHeader('Continue work'),
         ListTile(
           leading: const Icon(Icons.cloud_sync_outlined),
-          title: const Text('Memory backup'),
+          title: const Text('Sessions backup'),
           subtitle: Text(hub),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => MemorySetupScreen.open(context),
-        ),
-        SwitchListTile(
-          secondary: const Icon(Icons.sync),
-          title: const Text('Sync memory'),
-          subtitle: const Text('Every computer with AI shares the same memory'),
-          value: settings.memorySync,
-          onChanged: (on) => _save(context, companion, settings.copyWith(memorySync: on)),
+          onTap: () => SessionsHubScreen.open(context),
         ),
         SwitchListTile(
           secondary: const Icon(Icons.history),
           title: const Text('Sync sessions'),
-          subtitle: const Text('Continue work on another computer'),
+          subtitle: const Text('Continue an AI session on another computer'),
           value: settings.syncSessions,
-          onChanged: settings.memorySync
-              ? (on) => _save(context, companion, settings.copyWith(syncSessions: on))
-              : null,
-        ),
-        ListTile(
-          leading: const Icon(Icons.edit_note),
-          title: const Text('Shared memory'),
-          subtitle: const Text('Notes every AI tool reads, on every computer'),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => SharedMemoryScreen.open(context),
+          onChanged: ready ? (on) => _save(context, companion, settings.copyWith(syncSessions: on)) : null,
         ),
         ListTile(
           leading: const Icon(Icons.cloud_sync),
           title: const Text('Sync all now'),
           subtitle: const Text('Bring every connected computer in step'),
-          enabled: settings.memorySync,
+          enabled: ready && settings.syncSessions,
           onTap: () => _syncAll(context),
         ),
       ],
@@ -263,7 +342,13 @@ class _MemorySection extends StatelessWidget {
 
 /// The computers that share the memory; each opens its page.
 class _ComputersSection extends StatelessWidget {
-  const _ComputersSection({required this.computers, required this.aiOn, required this.watching, this.statuses = const {}});
+  const _ComputersSection({
+    required this.computers,
+    required this.aiOn,
+    required this.watching,
+    this.statuses = const {},
+    this.usesMemory,
+  });
 
   final List<Host> computers;
 
@@ -273,6 +358,9 @@ class _ComputersSection extends StatelessWidget {
 
   /// What each computer last reported, by host id.
   final Map<String, AgentStatus> statuses;
+
+  /// Whether a computer's AI tools use the shared memory, by host id.
+  final bool Function(String hostId)? usesMemory;
 
   /// Adds a computer: by its QR code, or from the saved servers, then
   /// opens its page to set up the AI there.
@@ -329,6 +417,7 @@ class _ComputersSection extends StatelessWidget {
                 'AI not set up'
               else
                 watching.contains(h.id) ? 'Connected · asks this phone' : 'Not connected',
+              if (aiOn(h.id) && (usesMemory?.call(h.id) ?? false)) 'shares the memory',
               if (statuses[h.id]?.lastSync case final t?) 'synced ${ago(t)}',
             ].join(' · '),
           ),
@@ -338,7 +427,7 @@ class _ComputersSection extends StatelessWidget {
       ListTile(
         leading: const Icon(Icons.add),
         title: const Text('Add a computer'),
-        subtitle: const Text('Shares the memory, sends questions here'),
+        subtitle: const Text('Shares the memory and sessions, sends questions here'),
         onTap: () => pick(context),
       ),
     ],

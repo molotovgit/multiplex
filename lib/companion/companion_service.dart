@@ -9,13 +9,15 @@ import '../sessions/session_manager.dart';
 import 'companion_agent.dart';
 import 'companion_requests.dart';
 import 'companion_settings.dart';
+import 'hindsight.dart';
 
 /// Posts a phone notification.
 typedef PostNotice = Future<void> Function(CompanionNotice notice);
 
 /// The Omarchy companion while the app runs: watches every connected
-/// computer that has the agent for Claude's questions, sets computers up,
-/// and keeps the memory hub settings in one place.
+/// computer that has the agent for Claude's questions, sets computers up
+/// (Hindsight memory included), and keeps the companion settings in one
+/// place.
 class CompanionService extends ChangeNotifier {
   CompanionService(
     this._store,
@@ -90,7 +92,7 @@ class CompanionService extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  /// Syncs the memory on every connected computer, one after another (each
+  /// Syncs the sessions on every connected computer, one after another (each
   /// brings in what the one before shared). Returns how many synced, and
   /// why the others did not, as "computer: reason".
   Future<({int synced, List<String> failed})> syncAll() async {
@@ -265,7 +267,15 @@ class CompanionService extends ChangeNotifier {
     await agent.hubInit(settings.hubPath, key.publicOpenssh);
   }
 
-  /// Takes the companion off a computer: Claude's hooks are removed there.
+  /// The phone's own line to the Hindsight server, or null before it is set
+  /// up.
+  HindsightClient? get hindsight {
+    final s = settings;
+    return s.hasHindsight ? HindsightClient(url: s.hindsightUrl, apiKey: s.hindsightKey, bank: s.hindsightBank) : null;
+  }
+
+  /// Takes the companion off a computer: the AI tools' hooks are removed
+  /// there.
   Future<void> remove(LiveSession session) async {
     try {
       await agentFor(session).uninstall();

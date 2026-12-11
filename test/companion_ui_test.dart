@@ -10,6 +10,7 @@ import 'package:multiplex/companion/companion_agent.dart';
 import 'package:multiplex/companion/companion_scope.dart';
 import 'package:multiplex/companion/companion_service.dart';
 import 'package:multiplex/companion/companion_settings.dart';
+import 'package:multiplex/companion/hindsight.dart';
 import 'package:multiplex/data/vault_backend.dart';
 import 'package:multiplex/data/vault_store.dart';
 import 'package:multiplex/sessions/session_manager.dart';
@@ -22,7 +23,8 @@ import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/hosts/host_editor_screen.dart';
 import 'package:multiplex/ui/companion/continue_work_screen.dart';
 import 'package:multiplex/ui/companion/inbox_sheet.dart';
-import 'package:multiplex/ui/companion/memory_setup_screen.dart';
+import 'package:multiplex/ui/companion/hindsight_setup_screen.dart';
+import 'package:multiplex/ui/companion/sessions_hub_screen.dart';
 import 'package:multiplex/ui/companion/root_password_dialog.dart';
 import 'package:multiplex/ui/keys/key_tools.dart';
 
@@ -127,10 +129,82 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  group('Memory setup', () {
+  group('AI memory setup', () {
+    HindsightSend server({int banksStatus = 200, List<String> banks = const ['amir']}) =>
+        (method, uri, {token, body}) async => switch (uri.path) {
+          '/health' => (status: 200, json: {'status': 'healthy'}),
+          '/v1/default/banks' => (
+            status: token == 'right-key' ? banksStatus : 401,
+            json: {'banks': [for (final b in banks) {'bank_id': b}]},
+          ),
+          _ => (status: 404, json: null),
+        };
+
+    testWidgets('tests the server, then keeps URL, key and bank', (tester) async {
+      await show(tester, HindsightSetupScreen(send: server()));
+      await tester.enterText(find.byKey(const ValueKey('hindsight-url')), '100.103.245.57:8888/');
+      await tester.enterText(find.byKey(const ValueKey('hindsight-key')), 'wrong-key');
+      await tester.tap(find.text('Test connection'));
+      await tester.pumpAndSettle();
+      expect(find.text('The Hindsight server refused the API key.'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('hindsight-key')), 'right-key');
+      await tester.tap(find.text('Test connection'));
+      await tester.pumpAndSettle();
+      expect(find.text('Connected. The bank "amir" is there.'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const ValueKey('hindsight-key'))).obscureText, isTrue);
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final saved = store.companion;
+      expect((saved.hindsightUrl, saved.hindsightKey, saved.hindsightBank), ('http://100.103.245.57:8888', 'right-key', 'amir'));
+      expect(saved.hasHindsight, isTrue);
+      expect(saved.onboarded, isTrue);
+      // Kept in the vault, so encrypted with everything else.
+      expect(jsonEncode(saved.toJson()), contains('right-key'));
+    });
+
+    testWidgets('a new bank is fine; a bad address or bank is not saved', (tester) async {
+      await show(tester, HindsightSetupScreen(send: server(banks: const [])));
+      await tester.enterText(find.byKey(const ValueKey('hindsight-url')), 'not a url');
+      await tester.enterText(find.byKey(const ValueKey('hindsight-key')), 'right-key');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Enter the server'), findsOneWidget);
+      expect(store.companion.hasHindsight, isFalse);
+
+      await tester.enterText(find.byKey(const ValueKey('hindsight-url')), 'http://hs:8888');
+      await tester.enterText(find.byKey(const ValueKey('hindsight-bank')), '../x');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('A bank name'), findsOneWidget);
+
+      await tester.enterText(find.byKey(const ValueKey('hindsight-bank')), 'team');
+      await tester.tap(find.text('Test connection'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('is new'), findsOneWidget);
+      // Let the store's delayed save run.
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('first run: "Not now" lets the user in and does not ask again', (tester) async {
+      await show(tester, const CompanionFirstRun(child: Scaffold(body: Text('home'))));
+      expect(find.text('One memory for all your AIs'), findsOneWidget);
+      await tester.tap(find.text('Not now'));
+      await tester.pumpAndSettle();
+      expect(find.text('home'), findsOneWidget);
+      expect(store.companion.onboarded, isTrue);
+      expect(store.companion.hasHindsight, isFalse);
+
+      await show(tester, const CompanionFirstRun(child: Scaffold(body: Text('again'))));
+      expect(find.text('One memory for all your AIs'), findsNothing);
+    });
+  });
+
+  group('Sessions hub', () {
     testWidgets('GitHub: checks the repository, makes one key and saves the choice', (tester) async {
       final keys = _Keys();
-      await show(tester, MemorySetupScreen(keys: keys));
+      await show(tester, SessionsHubScreen(keys: keys));
       expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Done')).onPressed, isNull);
 
       await tester.enterText(find.byType(TextField).first, 'just-a-name');
@@ -143,15 +217,15 @@ void main() {
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(find.text('Add this deploy key on GitHub'), findsOneWidget);
-      expect(find.text('ssh-ed25519 AAAAsync multiplex-memory'), findsOneWidget);
+      expect(find.text('ssh-ed25519 AAAAsync multiplex-sessions'), findsOneWidget);
       expect(keys.made, 1);
-      expect(store.keys.single.name, 'AI memory sync');
+      expect(store.keys.single.name, 'AI sessions sync');
 
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
       final saved = store.companion;
       expect(saved.onboarded, isTrue);
-      expect(saved.hub, MemoryHub.github);
+      expect(saved.hub, SessionsHub.github);
       expect(saved.repository, 'me/claude-memory');
       expect(saved.syncKeyId, store.keys.single.id);
       expect(saved.remoteUrl(null), 'git@github.com:me/claude-memory.git');
@@ -162,32 +236,19 @@ void main() {
       companion.dispose();
       companion = pushing;
       store.updateCompanion(store.companion.withMachine('h1'));
-      await show(tester, MemorySetupScreen(keys: _Keys()));
+      await show(tester, SessionsHubScreen(keys: _Keys()));
       await tester.enterText(find.byType(TextField).first, 'me/claude-memory');
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Done'));
       await tester.pump();
       expect(pushing.pushed, 1);
-      expect(find.text('Memory backup is set. Your computers start syncing now.'), findsOneWidget);
+      expect(find.text('Sessions backup is set. Your computers start syncing now.'), findsOneWidget);
       await tester.pumpAndSettle();
-    });
-
-    testWidgets('first run: "Not now" lets the user in and does not ask again', (tester) async {
-      await show(tester, const CompanionFirstRun(child: Scaffold(body: Text('home'))));
-      expect(find.text('Your AI, on every computer'), findsOneWidget);
-      await tester.tap(find.text('Not now'));
-      await tester.pumpAndSettle();
-      expect(find.text('home'), findsOneWidget);
-      expect(store.companion.onboarded, isTrue);
-      expect(store.companion.hub, MemoryHub.none);
-
-      await show(tester, const CompanionFirstRun(child: Scaffold(body: Text('again'))));
-      expect(find.text('Your AI, on every computer'), findsNothing);
     });
 
     testWidgets('a server hub needs a saved server', (tester) async {
-      await show(tester, MemorySetupScreen(keys: _Keys()));
+      await show(tester, SessionsHubScreen(keys: _Keys()));
       await tester.tap(find.text('Your server'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Add an SSH server'));
@@ -196,8 +257,8 @@ void main() {
     });
 
     testWidgets('a backup set up before can be closed with Done at once', (tester) async {
-      store.updateCompanion(store.companion.copyWith(hub: MemoryHub.github, repository: 'me/claude-memory', syncKeyId: () => 'k'));
-      await show(tester, MemorySetupScreen(keys: _Keys()));
+      store.updateCompanion(store.companion.copyWith(hub: SessionsHub.github, repository: 'me/claude-memory', syncKeyId: () => 'k'));
+      await show(tester, SessionsHubScreen(keys: _Keys()));
       expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Done')).onPressed, isNotNull);
       await tester.enterText(find.byType(TextField).first, 'me/other');
       await tester.pump();
@@ -367,7 +428,9 @@ void main() {
                 agent: CompanionAgent((c) async => omarchy(c, log)),
                 enroll: () async {
                   enrolled++;
-                  store.updateCompanion(store.companion.withMachine('h1'));
+                  store.updateCompanion(
+                    store.companion.withMachine('h1').copyWith(hub: SessionsHub.github, repository: 'me/ai-sessions'),
+                  );
                   return {'ok': true};
                 },
                 remove: () async {},
@@ -465,15 +528,21 @@ void main() {
       expect(ran, ["cd '/home/amir/Work/app' && claude --resume 'abc12345'"]);
     });
 
-    testWidgets('AI tab: sync can be turned off, and sessions with it', (tester) async {
+    testWidgets('AI tab: one guided flow, and sessions sync can be turned off', (tester) async {
       await show(tester, const AiHomeScreen());
-      expect(find.text('Not set up'), findsOneWidget);
-      expect(find.text('Back up your AI memory'), findsOneWidget, reason: 'the first steps show until done');
-      await tester.tap(find.text('Sync memory'));
+      expect(find.text('Connect your AI memory'), findsOneWidget, reason: 'the first steps show until done');
+      expect(find.text('Use the memory on your computers'), findsOneWidget);
+      expect(find.text('Continue work across computers'), findsOneWidget);
+      expect(find.text('Not set up'), findsNWidgets(2), reason: 'memory server and sessions backup');
+      // No hub yet: nothing to sync.
+      await tester.scrollUntilVisible(find.text('Sync sessions'), 200);
+      expect(tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Sync sessions')).onChanged, isNull);
+
+      store.updateCompanion(store.companion.copyWith(hub: SessionsHub.github, repository: 'me/ai-sessions'));
       await tester.pumpAndSettle();
-      expect(store.companion.memorySync, isFalse);
-      final sessionsSwitch = tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Sync sessions'));
-      expect(sessionsSwitch.onChanged, isNull);
+      await tester.tap(find.text('Sync sessions'));
+      await tester.pumpAndSettle();
+      expect(store.companion.syncSessions, isFalse);
 
       await tester.scrollUntilVisible(find.text('Answer from the phone'), 200);
       await tester.tap(find.text('Answer from the phone'));

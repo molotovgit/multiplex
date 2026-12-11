@@ -1,7 +1,9 @@
 import '../data/models.dart';
 
-/// Where Claude's memory is kept between machines.
-enum MemoryHub {
+/// Where AI sessions are kept between machines, so work started on one
+/// continues on another ("Continue work"). Memory is not kept here: that is
+/// the Hindsight server's.
+enum SessionsHub {
   /// Not chosen yet, or the user skipped it.
   none('Not set up'),
 
@@ -11,7 +13,7 @@ enum MemoryHub {
   /// A bare git repository on one of the user's own servers.
   vps('Your server');
 
-  const MemoryHub(this.label);
+  const SessionsHub(this.label);
 
   final String label;
 }
@@ -33,19 +35,22 @@ enum RelayMode {
   final String detail;
 }
 
-/// The Omarchy companion: Claude memory sync, the question relay and the
-/// computers set up for it. Saved in the vault, so it is encrypted and part
-/// of backups.
+/// The Omarchy companion: the Hindsight memory server, the sessions hub,
+/// the question relay and the computers set up for it. Saved in the vault,
+/// so it is encrypted (the Hindsight API key with it) and part of backups.
 class CompanionSettings {
   const CompanionSettings({
     this.onboarded = false,
-    this.hub = MemoryHub.none,
+    this.hub = SessionsHub.none,
     this.repository = '',
     this.hubHostId,
     this.hubPath = '~/multiplex-memory.git',
     this.syncKeyId,
-    this.memorySync = true,
     this.syncSessions = true,
+    this.hindsightUrl = '',
+    this.hindsightBank = defaultBank,
+    this.hindsightKey = '',
+    this.hindsightMachines = const [],
     this.relay = RelayMode.always,
     this.machines = const [],
     this.rootPasswords = const {},
@@ -53,7 +58,7 @@ class CompanionSettings {
 
   /// The first-run setup was finished or skipped.
   final bool onboarded;
-  final MemoryHub hub;
+  final SessionsHub hub;
 
   /// For GitHub: "owner/name".
   final String repository;
@@ -68,11 +73,43 @@ class CompanionSettings {
   /// computer's own git access.
   final String? syncKeyId;
 
-  /// Keep Claude's memory in step on every computer.
-  final bool memorySync;
-
-  /// Also carry Claude sessions, so work continues on another computer.
+  /// Carry AI sessions through the hub, so work continues on another
+  /// computer.
   final bool syncSessions;
+
+  /// The Hindsight server every computer and this phone share the AI
+  /// memory on, as http://host:port. Empty until set up.
+  final String hindsightUrl;
+
+  /// The memory bank on it: one for every computer and AI tool.
+  final String hindsightBank;
+
+  /// Its API key. Goes to a computer only as a private file.
+  final String hindsightKey;
+
+  /// Hosts whose AI tools were pointed at the Hindsight server from here.
+  final List<String> hindsightMachines;
+
+  static const defaultBank = 'amir';
+
+  /// Whether the Hindsight memory is set up.
+  bool get hasHindsight => hindsightUrl.isNotEmpty && hindsightKey.isNotEmpty;
+
+  /// [text] as a server address (http(s)://host[:port], no trailing slash),
+  /// or null when it is not one. A bare host gets http://.
+  static String? hindsightUrlFrom(String text) {
+    var t = text.trim();
+    if (t.isEmpty || t.contains(RegExp(r'\s'))) return null;
+    if (!t.contains('://')) t = 'http://$t';
+    final uri = Uri.tryParse(t);
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https') || uri.host.isEmpty) return null;
+    return t.replaceFirst(RegExp(r'/+$'), '');
+  }
+
+  static final _bankPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$');
+
+  /// Whether [text] is a bank name the computers' agent accepts.
+  static bool validBank(String text) => _bankPattern.hasMatch(text);
   final RelayMode relay;
 
   /// Hosts with the companion agent installed.
@@ -97,11 +134,11 @@ class CompanionSettings {
   /// [hubHost] is the saved host for a server hub.
   String? remoteUrl(Host? hubHost) {
     switch (hub) {
-      case MemoryHub.none:
+      case SessionsHub.none:
         return null;
-      case MemoryHub.github:
+      case SessionsHub.github:
         return validRepository(repository) ? 'git@github.com:$repository.git' : null;
-      case MemoryHub.vps:
+      case SessionsHub.vps:
         if (hubHost == null) return null;
         final user = hubHost.username.isEmpty ? '' : '${hubHost.username}@';
         final path = hubPath.startsWith('/') ? hubPath : '/${hubPath.startsWith('~') ? hubPath : '~/$hubPath'}';
@@ -113,13 +150,16 @@ class CompanionSettings {
 
   CompanionSettings copyWith({
     bool? onboarded,
-    MemoryHub? hub,
+    SessionsHub? hub,
     String? repository,
     String? Function()? hubHostId,
     String? hubPath,
     String? Function()? syncKeyId,
-    bool? memorySync,
     bool? syncSessions,
+    String? hindsightUrl,
+    String? hindsightBank,
+    String? hindsightKey,
+    List<String>? hindsightMachines,
     RelayMode? relay,
     List<String>? machines,
     Map<String, String>? rootPasswords,
@@ -130,14 +170,26 @@ class CompanionSettings {
     hubHostId: hubHostId != null ? hubHostId() : this.hubHostId,
     hubPath: hubPath ?? this.hubPath,
     syncKeyId: syncKeyId != null ? syncKeyId() : this.syncKeyId,
-    memorySync: memorySync ?? this.memorySync,
     syncSessions: syncSessions ?? this.syncSessions,
+    hindsightUrl: hindsightUrl ?? this.hindsightUrl,
+    hindsightBank: hindsightBank ?? this.hindsightBank,
+    hindsightKey: hindsightKey ?? this.hindsightKey,
+    hindsightMachines: hindsightMachines ?? this.hindsightMachines,
     relay: relay ?? this.relay,
     machines: machines ?? this.machines,
     rootPasswords: rootPasswords ?? this.rootPasswords,
   );
 
   CompanionSettings withMachine(String hostId) => isMachine(hostId) ? this : copyWith(machines: [...machines, hostId]);
+
+  /// Notes whether [hostId]'s AI tools use the Hindsight memory.
+  CompanionSettings withHindsightMachine(String hostId, bool on) {
+    final has = hindsightMachines.contains(hostId);
+    if (has == on) return this;
+    return copyWith(
+      hindsightMachines: on ? [...hindsightMachines, hostId] : hindsightMachines.where((id) => id != hostId).toList(),
+    );
+  }
 
   CompanionSettings withRootPassword(String hostId, String? password) {
     final next = Map.of(rootPasswords);
@@ -152,9 +204,10 @@ class CompanionSettings {
   /// Forgets everything tied to a deleted host.
   CompanionSettings withoutHost(String hostId) => copyWith(
     machines: machines.where((id) => id != hostId).toList(),
+    hindsightMachines: hindsightMachines.where((id) => id != hostId).toList(),
     rootPasswords: Map.of(rootPasswords)..remove(hostId),
     hubHostId: hubHostId == hostId ? () => null : null,
-    hub: hubHostId == hostId ? MemoryHub.none : null,
+    hub: hubHostId == hostId ? SessionsHub.none : null,
   );
 
   Map<String, dynamic> toJson() => {
@@ -164,8 +217,11 @@ class CompanionSettings {
     'hubHostId': hubHostId,
     'hubPath': hubPath,
     'syncKeyId': syncKeyId,
-    'memorySync': memorySync,
     'syncSessions': syncSessions,
+    'hindsightUrl': hindsightUrl,
+    'hindsightBank': hindsightBank,
+    'hindsightKey': hindsightKey,
+    'hindsightMachines': hindsightMachines,
     'relay': relay.name,
     'machines': machines,
     'rootPasswords': rootPasswords,
@@ -173,13 +229,19 @@ class CompanionSettings {
 
   factory CompanionSettings.fromJson(Map<String, dynamic> j) => CompanionSettings(
     onboarded: Json.boolean(j, 'onboarded', false),
-    hub: MemoryHub.values.asNameMap()[j['hub']] ?? MemoryHub.none,
+    hub: SessionsHub.values.asNameMap()[j['hub']] ?? SessionsHub.none,
     repository: Json.str(j, 'repository'),
     hubHostId: Json.strOrNull(j, 'hubHostId'),
     hubPath: Json.str(j, 'hubPath', '~/multiplex-memory.git'),
     syncKeyId: Json.strOrNull(j, 'syncKeyId'),
-    memorySync: Json.boolean(j, 'memorySync', true),
-    syncSessions: Json.boolean(j, 'syncSessions', true),
+    // Before Hindsight, "memorySync" off stopped the hub altogether.
+    syncSessions: Json.boolean(j, 'syncSessions', true) && Json.boolean(j, 'memorySync', true),
+    hindsightUrl: Json.str(j, 'hindsightUrl'),
+    hindsightBank: Json.str(j, 'hindsightBank', defaultBank),
+    hindsightKey: Json.str(j, 'hindsightKey'),
+    hindsightMachines: j['hindsightMachines'] is List
+        ? (j['hindsightMachines'] as List).whereType<String>().toList()
+        : const [],
     relay: RelayMode.values.asNameMap()[j['relay']] ?? RelayMode.always,
     machines: j['machines'] is List ? (j['machines'] as List).whereType<String>().toList() : const [],
     rootPasswords: j['rootPasswords'] is Map

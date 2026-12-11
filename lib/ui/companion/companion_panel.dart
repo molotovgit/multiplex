@@ -5,17 +5,19 @@ import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../companion/companion_agent.dart';
 import '../../companion/companion_scope.dart';
+import '../../companion/companion_settings.dart';
+import '../../companion/hindsight.dart';
 import '../../companion/live_sessions.dart';
 import '../../data/models.dart';
 import '../common/widgets.dart';
 import '../settings/settings_widgets.dart';
 import 'ai_message_box.dart';
+import 'hindsight_setup_screen.dart';
 import 'live_sessions_screen.dart';
-import 'memory_history_screen.dart';
 import 'root_password_dialog.dart';
 
-/// The AI on one computer, given its [agent]: set up, memory, the AI
-/// tools, running AIs and root. A section of the computer's page, laid out
+/// The AI on one computer, given its [agent]: set up, the shared memory
+/// (Hindsight), continuing work, the AI tools, running AIs and root. A section of the computer's page, laid out
 /// as a column for that page's scroll view.
 class CompanionPanel extends StatefulWidget {
   const CompanionPanel({
@@ -41,6 +43,7 @@ class CompanionPanel extends StatefulWidget {
 
 class _CompanionPanelState extends State<CompanionPanel> {
   AgentStatus? _status;
+  HindsightHostStatus? _memory;
   List<AiTool>? _tools;
   TmuxState? _tmux;
   List<String> _themes = const [];
@@ -72,11 +75,22 @@ class _CompanionPanelState extends State<CompanionPanel> {
       final status = await _agent.status();
       companion?.noteStatus(widget.host.id, status);
       if (mounted) setState(() => _status = status);
+      await _loadMemory();
       await _loadTools();
       if (status.omarchy) await _loadDesktop();
     } on AgentError {
       // Not installed yet: the setup button says so.
       if (mounted) setState(() => _status = null);
+    }
+  }
+
+  Future<void> _loadMemory() async {
+    try {
+      final memory = await _agent.hindsightStatus(offline: true);
+      if (mounted) setState(() => _memory = memory);
+    } on AgentError {
+      // An agent from before Hindsight: "Update" brings it.
+      if (mounted) setState(() => _memory = null);
     }
   }
 
@@ -121,13 +135,65 @@ class _CompanionPanelState extends State<CompanionPanel> {
     }
   }
 
-  Future<void> _setUp() => _do('Setting up this computer…', () async {
-    final result = await widget.enroll();
-    if (result['ok'] == false && result['error'] != null) {
-      _error = 'Set up, but the first sync failed: ${result['error']}';
+  Future<void> _setUp() async {
+    await _do('Setting up this computer…', () async {
+      final result = await widget.enroll();
+      if (result['ok'] == false && result['error'] != null) {
+        _error = 'Set up, but the first sessions sync failed: ${result['error']}';
+      }
+      await _refresh();
+    }, done: 'AI is set up on this computer');
+    // One flow: a computer set up while the memory is ready joins it too.
+    if (!mounted) return;
+    final settings = CompanionScope.read(context)?.settings;
+    if (_error == null && settings != null && settings.hasHindsight && !_usesMemory(settings)) {
+      await _useHindsight();
     }
-    await _refresh();
-  }, done: 'AI is set up on this computer');
+  }
+
+  bool _usesMemory(CompanionSettings settings) {
+    final memory = _memory;
+    return memory != null && memory.matches(settings.hindsightUrl, settings.hindsightBank) && memory.wired.isNotEmpty;
+  }
+
+  /// Points this computer's AI tools at the Hindsight server with
+  /// Hindsight's own installer. The API key goes as a private file.
+  Future<void> _useHindsight() async {
+    final companion = CompanionScope.read(context);
+    final settings = companion?.settings;
+    if (companion == null || settings == null) return;
+    if (!settings.hasHindsight) {
+      await HindsightSetupScreen.open(context);
+      return;
+    }
+    await _do('Connecting the AI memory… Hindsight\'s installer can take a minute', () async {
+      final memory = await _agent.hindsightSetup(
+        url: settings.hindsightUrl,
+        bank: settings.hindsightBank,
+        apiKey: settings.hindsightKey,
+      );
+      companion.update(companion.settings.withHindsightMachine(widget.host.id, true));
+      if (mounted) setState(() => _memory = memory);
+      await _refresh();
+    }, done: 'This computer\'s AI tools share the memory now');
+  }
+
+  Future<void> _memoryOff() async {
+    final sure = await Confirm.ask(
+      context,
+      title: 'Stop using the memory on ${widget.host.title}?',
+      message: 'Hindsight is unwired from the AI tools there. The memory stays on the server.',
+      action: 'Stop',
+    );
+    if (!sure || !mounted) return;
+    final companion = CompanionScope.read(context);
+    await _do('Unwiring Hindsight…', () async {
+      final memory = await _agent.hindsightOff();
+      companion?.update(companion.settings.withHindsightMachine(widget.host.id, false));
+      if (mounted) setState(() => _memory = memory);
+      await _refresh();
+    }, done: 'The AI tools here no longer use the memory');
+  }
 
   Future<void> _rootPassword() async {
     final companion = CompanionScope.read(context);
@@ -172,8 +238,9 @@ class _CompanionPanelState extends State<CompanionPanel> {
                 children: [
                   if (!_enrolled)
                     const HelpText(
-                      'Setting up installs a small helper (Python 3) and hooks for the AI tools there: their memory syncs '
-                      'with your hub, and its questions come to this phone.',
+                      'Setting up installs a small helper (Python 3) and hooks for the AI tools there: they share your '
+                      'Hindsight memory, their sessions can continue on another computer, and their questions come to '
+                      'this phone.',
                     ),
                   if (_busy != null) ...[const SizedBox(height: 8), BusyNote(_busy!)],
                   if (_error != null) ...[const SizedBox(height: 8), NoticeBox(tone: NoticeTone.error, text: _error!)],
@@ -181,20 +248,21 @@ class _CompanionPanelState extends State<CompanionPanel> {
               ),
             ),
             if (_enrolled && status != null) ...[
-              const SectionHeader('Memory'),
+              ..._memorySection(companion),
+              const SectionHeader('Continue work'),
               ListTile(
                 leading: const Icon(Icons.sync),
-                title: Text(companion.memorySync ? status.syncLabel() : 'Sync is off'),
+                title: Text(companion.syncSessions && companion.hub != SessionsHub.none ? status.syncLabel() : 'Sessions sync is off'),
                 subtitle: status.lastError.isNotEmpty
                     ? Text(status.lastError, style: TextStyle(color: colors.danger))
                     : null,
                 trailing: TextButton(
-                  onPressed: _busy != null || !companion.memorySync
+                  onPressed: _busy != null || !companion.syncSessions || companion.hub == SessionsHub.none
                       ? null
                       : () => _do('Syncing…', () async {
                           await _agent.sync();
                           await _refresh();
-                        }, done: 'Memory is in step'),
+                        }, done: 'Sessions are in step'),
                   child: const Text('Sync now'),
                 ),
               ),
@@ -204,13 +272,6 @@ class _CompanionPanelState extends State<CompanionPanel> {
                 subtitle: const Text('Pick up an AI session from any computer, here'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => widget.continueWork(_agent),
-              ),
-              ListTile(
-                leading: const Icon(Icons.history),
-                title: const Text('Memory history'),
-                subtitle: const Text('See and restore earlier versions'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => MemoryHistoryScreen.open(context, _agent, widget.host.title),
               ),
               ListTile(
                 leading: const Icon(Icons.admin_panel_settings_outlined),
@@ -228,14 +289,14 @@ class _CompanionPanelState extends State<CompanionPanel> {
               ListTile(
                 leading: Icon(Icons.link_off, color: colors.danger),
                 title: Text('Turn AI off here', style: TextStyle(color: colors.danger)),
-                subtitle: const Text('Removes the hooks; memory stays in the backup'),
+                subtitle: const Text('Removes the hooks; memory and sessions stay where they are'),
                 onTap: _busy != null
                     ? null
                     : () async {
                         final sure = await Confirm.ask(
                           context,
                           title: 'Turn AI off on ${widget.host.title}?',
-                          message: 'The AI there will no longer sync memory or ask this phone.',
+                          message: 'The AI there will no longer sync sessions or ask this phone.',
                           action: 'Turn off',
                         );
                         if (sure) await _do('Removing…', widget.remove);
@@ -244,6 +305,54 @@ class _CompanionPanelState extends State<CompanionPanel> {
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }
+
+  /// Whether this computer's AI tools share the Hindsight memory, and the
+  /// action that makes them.
+  List<Widget> _memorySection(CompanionSettings settings) {
+    final memory = _memory;
+    final uses = _usesMemory(settings);
+    final wired = [for (final t in memory?.wired ?? const <HindsightTool>[]) t.label];
+    final String line;
+    if (!settings.hasHindsight) {
+      line = 'Connect your Hindsight server on the AI tab first';
+    } else if (memory == null) {
+      line = 'Update this computer to use the memory';
+    } else if (uses) {
+      line = '${_names(wired)} share the memory · bank ${memory.bank}';
+    } else if (memory.configured && memory.server != settings.hindsightUrl) {
+      line = 'Uses another Hindsight server (${memory.server})';
+    } else if (memory.configured && memory.bank != settings.hindsightBank) {
+      line = 'Uses another bank (${memory.bank})';
+    } else {
+      line = 'Not using the memory yet';
+    }
+    final missing = uses ? [for (final t in memory!.unwired) t.label] : const <String>[];
+    return [
+      const SectionHeader('Memory'),
+      ListTile(
+        leading: Icon(uses ? Icons.psychology : Icons.psychology_outlined),
+        title: const Text('Hindsight memory'),
+        subtitle: Text(missing.isEmpty ? line : '$line. Not yet: ${_names(missing)}'),
+        trailing: FilledButton.tonal(
+          onPressed: _busy != null || memory == null ? null : _useHindsight,
+          child: Text(uses ? 'Update' : 'Use Hindsight'),
+        ),
+      ),
+      if (memory != null && memory.wired.isNotEmpty)
+        ListTile(
+          leading: const Icon(Icons.link_off),
+          title: const Text('Stop using the memory here'),
+          subtitle: const Text('Unwires Hindsight from the AI tools; the memory stays on the server'),
+          onTap: _busy != null ? null : _memoryOff,
+        ),
+    ];
+  }
+
+  static String _names(List<String> names) => switch (names.length) {
+    0 => 'No AI tools',
+    1 => names.single,
+    _ => '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}',
+  };
 
   /// The AI tools the companion looks after here, whether they start in
   /// tmux so the phone can message them, and the ones running now.
@@ -309,7 +418,7 @@ class _CompanionPanelState extends State<CompanionPanel> {
   static String _toolNote(AiTool t) {
     if (!t.installed) return 'Not installed here';
     if (!t.enabled) return 'Off: left alone';
-    final does = [if (t.memory) 'shares memory', if (t.relay) 'asks this phone', if (t.sessions) 'continues anywhere'];
+    final does = [if (t.memory) 'shares the memory', if (t.relay) 'asks this phone', if (t.sessions) 'continues anywhere'];
     if (does.isEmpty) return 'On';
     final line = does.join(', ');
     return '${line[0].toUpperCase()}${line.substring(1)}';

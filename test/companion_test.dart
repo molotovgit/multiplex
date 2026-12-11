@@ -45,10 +45,10 @@ void main() {
     });
 
     test('builds the git address for each kind of hub', () {
-      const github = CompanionSettings(hub: MemoryHub.github, repository: 'me/mem');
+      const github = CompanionSettings(hub: SessionsHub.github, repository: 'me/mem');
       expect(github.remoteUrl(null), 'git@github.com:me/mem.git');
       const vps = Host(id: 'v', label: 'vps', address: '95.1.2.3', port: 2222, username: 'root');
-      const server = CompanionSettings(hub: MemoryHub.vps, hubHostId: 'v');
+      const server = CompanionSettings(hub: SessionsHub.vps, hubHostId: 'v');
       expect(server.remoteUrl(vps), 'ssh://root@95.1.2.3:2222/~/multiplex-memory.git');
       expect(server.copyWith(hubPath: '/srv/mem.git').remoteUrl(vps), 'ssh://root@95.1.2.3:2222/srv/mem.git');
       expect(server.remoteUrl(null), isNull);
@@ -62,7 +62,7 @@ void main() {
       store.updateCompanion(
         const CompanionSettings(
           onboarded: true,
-          hub: MemoryHub.vps,
+          hub: SessionsHub.vps,
           hubHostId: 'h1',
           relay: RelayMode.locked,
           syncSessions: false,
@@ -70,7 +70,7 @@ void main() {
       );
       final copy = VaultDocument.fromJson(jsonDecode(store.exportJson()) as Map<String, dynamic>).companion;
       expect(copy.onboarded, isTrue);
-      expect(copy.hub, MemoryHub.vps);
+      expect(copy.hub, SessionsHub.vps);
       expect(copy.relay, RelayMode.locked);
       expect(copy.syncSessions, isFalse);
       expect(copy.machines, ['h1']);
@@ -79,13 +79,15 @@ void main() {
       store.deleteHost('h1');
       expect(store.companion.machines, isEmpty);
       expect(store.companion.rootPasswords, isEmpty);
-      expect(store.companion.hub, MemoryHub.none);
+      expect(store.companion.hub, SessionsHub.none);
     });
 
     test('old vaults without the section start with defaults', () {
       final doc = VaultDocument.fromJson({'format': 1});
       expect(doc.companion.onboarded, isFalse);
-      expect(doc.companion.memorySync, isTrue);
+      expect(doc.companion.syncSessions, isTrue);
+      expect(doc.companion.hasHindsight, isFalse);
+      expect(doc.companion.hindsightBank, 'amir');
     });
   });
 
@@ -123,7 +125,8 @@ void main() {
       expect(c, contains(r"--machine 'amir'\''s pc'"));
       expect(c, contains("--remote 'git@github.com:me/mem.git'"));
       expect(c, contains(r'--key "$HOME/.config/multiplex/hub_key"'));
-      expect(c, contains('--sync on'));
+      // Only sessions go through the hub now: none to carry, nothing to sync.
+      expect(c, contains('--sync off'));
       expect(c, contains('--sessions off'));
       expect(c, contains('--relay locked'));
       expect(c, contains('--root on'));

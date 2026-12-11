@@ -48,7 +48,7 @@ void main() {
       final publicKey = File('$keyFile.pub').readAsStringSync().trim();
       final hubAgent = vps.agent(script);
       await hubAgent.install();
-      var settings = const CompanionSettings(hub: MemoryHub.vps, hubHostId: 'vps');
+      var settings = const CompanionSettings(hub: SessionsHub.vps, hubHostId: 'vps');
       await hubAgent.hubInit(settings.hubPath, publicKey);
       final hubHost = Host(
         id: 'vps',
@@ -85,7 +85,7 @@ void main() {
         return a.setup(machine: m.name, settings: settings, remote: remote, hasKey: true, root: false);
       }
 
-      // Laptop: Claude has memory and a session there.
+      // Laptop: Claude has memory (Hindsight's, never the hub's) and a session there.
       await Directory('${laptop.home}/.claude').create(recursive: true);
       File('${laptop.home}/.claude/CLAUDE.md').writeAsStringSync('# rules\nbe brief\n');
       final proj = laptop.projectDir('Work/app');
@@ -103,16 +103,20 @@ void main() {
       );
       final first = await enroll(laptop);
       expect(first['ok'], isTrue, reason: '$first');
-      final hubHasIt = await vps.run('git --git-dir "\$HOME/multiplex-memory.git" show memory:claude/CLAUDE.md');
-      expect(hubHasIt.stdout, '# rules\nbe brief\n');
+      final hubTree = await vps.run('git --git-dir "\$HOME/multiplex-memory.git" ls-tree -r --name-only memory');
+      expect(hubTree.stdout, contains('$sid.jsonl.parts/'));
+      expect(hubTree.stdout, isNot(contains('CLAUDE.md')));
+      expect(hubTree.stdout, isNot(contains('MEMORY.md')));
       // The key is private on the computer.
       expect((await laptop.run(r'stat -c %a "$HOME/.config/multiplex/hub_key"')).stdout.trim(), '600');
 
-      // Omarchy joins: it gets the memory, under its own home folder.
+      // Omarchy joins: it gets the sessions, under its own home folder, and
+      // none of the laptop's memory files.
       final second = await enroll(omarchy);
       expect(second['ok'], isTrue, reason: '$second');
-      expect(File('${omarchy.home}/.claude/CLAUDE.md').readAsStringSync(), '# rules\nbe brief\n');
-      expect(File('${omarchy.projectDir('Work/app')}/memory/MEMORY.md').existsSync(), isTrue);
+      expect(File('${omarchy.projectDir('Work/app')}/$sid.jsonl').existsSync(), isTrue);
+      expect(File('${omarchy.home}/.claude/CLAUDE.md').existsSync(), isFalse);
+      expect(File('${omarchy.projectDir('Work/app')}/memory/MEMORY.md').existsSync(), isFalse);
 
       // Work continues on Omarchy: the laptop's session is offered and prepared.
       final oa = omarchy.agent(script);
@@ -124,20 +128,20 @@ void main() {
       expect(command, contains('${omarchy.home}/Work/app'));
       expect(File('${omarchy.projectDir('Work/app')}/$sid.jsonl').existsSync(), isTrue);
 
-      // Memory learned on Omarchy reaches the laptop.
-      File('${omarchy.home}/.claude/CLAUDE.md').writeAsStringSync('# rules\nbe brief\nuse pnpm\n');
+      // A session started on Omarchy reaches the laptop.
+      const sid2 = '6a3b0d2f-1111-2222-3333-444455556666';
+      File('${omarchy.projectDir('Work/app')}/$sid2.jsonl').writeAsStringSync(
+        '${jsonEncode({'type': 'user', 'cwd': '${omarchy.home}/Work/app', 'sessionId': sid2, 'message': {'role': 'user', 'content': 'add dark mode'}})}\n',
+      );
       expect((await oa.sync())['ok'], isTrue);
       final la = laptop.agent(script);
       expect((await la.sync())['ok'], isTrue);
-      expect(File('${laptop.home}/.claude/CLAUDE.md').readAsStringSync(), contains('use pnpm'));
+      expect(File('${laptop.projectDir('Work/app')}/$sid2.jsonl').existsSync(), isTrue);
 
-      // Sync turned off on Omarchy: it keeps its memory and stops following.
-      settings = settings.copyWith(memorySync: false);
+      // Sync turned off on Omarchy: it stops following.
+      settings = settings.copyWith(syncSessions: false);
       await oa.setup(machine: 'omarchy', settings: settings, remote: remote, hasKey: true, root: false);
-      File('${laptop.home}/.claude/CLAUDE.md').writeAsStringSync('# rules\nchanged on laptop\n');
-      await la.sync();
       expect((await oa.sync())['skipped'], 'sync is off');
-      expect(File('${omarchy.home}/.claude/CLAUDE.md').readAsStringSync(), contains('use pnpm'));
     },
     skip: ok ? false : 'needs sshd, python3, git and ssh-keygen',
     timeout: const Timeout(Duration(minutes: 3)),

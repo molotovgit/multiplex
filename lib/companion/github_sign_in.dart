@@ -42,7 +42,7 @@ class DeviceCode {
 }
 
 /// Signs in to GitHub once, with GitHub's device flow, to make the private
-/// memory repository and give it the sync key. The sign-in is used for
+/// sessions repository and give it the sync key. The sign-in is used for
 /// those two steps only and never stored: afterwards computers sync with the
 /// deploy key, which reaches that one repository and nothing else.
 class GitHubSignIn {
@@ -134,7 +134,7 @@ class GitHubSignIn {
       'POST',
       Uri.https('api.github.com', '/user/repos'),
       token: token,
-      json: {'name': name, 'private': true, 'description': 'AI memory, kept in step by Multiplex'},
+      json: {'name': name, 'private': true, 'description': 'AI sessions, kept in step by Multiplex'},
     );
     if (made.status == 422) {
       // Already there (set up before, from another phone): only a private one will do.
@@ -153,7 +153,7 @@ class GitHubSignIn {
       'POST',
       Uri.https('api.github.com', '/repos/$repo/keys'),
       token: token,
-      json: {'title': 'Multiplex memory sync', 'key': publicKey.trim(), 'read_only': false},
+      json: {'title': 'Multiplex sessions sync', 'key': publicKey.trim(), 'read_only': false},
     );
     if (key.status != 201) throw GitHubSignInException('Could not add the sync key to $repo: ${_why(key.json)}');
     return repo;

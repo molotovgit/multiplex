@@ -9,6 +9,8 @@ import 'package:multiplex/app/theme.dart';
 import 'package:multiplex/companion/companion_agent.dart';
 import 'package:multiplex/companion/companion_scope.dart';
 import 'package:multiplex/companion/companion_service.dart';
+import 'package:multiplex/companion/companion_settings.dart';
+import 'package:multiplex/companion/hindsight.dart';
 import 'package:multiplex/companion/live_sessions.dart';
 import 'package:multiplex/data/models.dart';
 import 'package:multiplex/data/vault_backend.dart';
@@ -21,7 +23,7 @@ import 'package:multiplex/ui/companion/ai_home_screen.dart';
 import 'package:multiplex/ui/companion/companion_panel.dart';
 import 'package:multiplex/ui/companion/ai_terminal.dart';
 import 'package:multiplex/ui/companion/live_sessions_screen.dart';
-import 'package:multiplex/ui/companion/shared_memory_screen.dart';
+import 'package:multiplex/ui/companion/hindsight_memory_screen.dart';
 
 ExecOutput _out(Object json) => ExecOutput(stdout: jsonEncode(json), stderr: '', exitCode: 0, truncated: false);
 
@@ -61,7 +63,19 @@ class _Pc {
   List<Map<String, dynamic>> live = [];
   Object sendReply = {'ok': true, 'turn': 4};
   Object syncReply = {'ok': true};
-  String shared = '- Be brief.\n';
+  Map<String, dynamic> hindsight = {
+    'ok': true,
+    'configured': false,
+    'server': '',
+    'bank': '',
+    'token': false,
+    'tools': [
+      {'id': 'claude', 'label': 'Claude Code', 'installed': true, 'supported': true, 'wired': false},
+      {'id': 'codex', 'label': 'Codex', 'installed': true, 'supported': true, 'wired': false},
+      {'id': 'gemini', 'label': 'Gemini CLI', 'installed': false, 'supported': false, 'wired': false},
+    ],
+    'wired': <String>[],
+  };
   String screen = 'claude> fix the tests\n\nAll 12 tests pass.\n';
 
   static final _program = CompanionAgent.program;
@@ -87,10 +101,15 @@ class _Pc {
     if (args == 'live') return _out({'ok': true, 'sessions': live});
     if (args.startsWith('send ')) return _out(sendReply);
     if (args.startsWith('screen ')) return _out({'ok': true, 'text': screen});
-    if (args == 'shared get') return _out({'ok': true, 'text': shared});
-    if (args == 'shared set') {
-      shared = stdin[args]!;
-      return _out({'ok': true, 'rev': 'abc'});
+    if (args.startsWith('hindsight status')) return _out(hindsight);
+    if (args.startsWith('hindsight setup')) {
+      final url = RegExp(r"--url '([^']*)'").firstMatch(args)!.group(1)!;
+      final bank = RegExp(r"--bank '([^']*)'").firstMatch(args)!.group(1)!;
+      final tools = [
+        for (final t in hindsight['tools'] as List) {...(t as Map<String, dynamic>), 'wired': t['installed'] == true && t['supported'] == true},
+      ];
+      hindsight = {...hindsight, 'configured': true, 'server': url, 'bank': bank, 'token': true, 'tools': tools, 'wired': ['claude', 'codex']};
+      return _out(hindsight);
     }
     if (args == 'sync') return _out(syncReply);
     return _out({'ok': true});
@@ -236,7 +255,47 @@ void main() {
   });
 
   group('Computer page', () {
-    setUp(() => store.updateCompanion(store.companion.withMachine('h1')));
+    setUp(
+      () => store.updateCompanion(
+        store.companion.withMachine('h1').copyWith(hub: SessionsHub.github, repository: 'me/ai-sessions'),
+      ),
+    );
+
+    testWidgets('its AI tools join the Hindsight memory; the key goes as a private file', (tester) async {
+      store.updateCompanion(
+        store.companion.copyWith(hindsightUrl: 'http://hs:8888', hindsightKey: 'hs-secret-key', hindsightBank: 'amir'),
+      );
+      final pc = _Pc();
+      final secrets = <String, String>{};
+      final commands = <String>[];
+      await show(
+        tester,
+        Scaffold(
+          body: CompanionPanel(
+            host: host,
+            agent: CompanionAgent(
+              (c) {
+                commands.add(c);
+                return pc.run(c);
+              },
+              writeSecret: (path, text) async => secrets[path] = text,
+            ),
+            enroll: () async => {'ok': true},
+            remove: () async {},
+            continueWork: (_) {},
+          ),
+        ),
+      );
+      expect(find.text('Not using the memory yet'), findsOneWidget);
+      await tester.tap(find.text('Use Hindsight'));
+      await tester.pumpAndSettle();
+      expect(secrets, {CompanionAgent.hindsightKeyFile: 'hs-secret-key'});
+      expect(commands.where((c) => c.contains('hindsight setup')).single, contains("hindsight setup --url 'http://hs:8888' --bank 'amir'"));
+      expect(commands.any((c) => c.contains('hs-secret-key')), isFalse, reason: 'never on a command line');
+      expect(find.text('Claude Code and Codex share the memory · bank amir'), findsOneWidget);
+      expect(store.companion.hindsightMachines, ['h1']);
+      await tester.pump(const Duration(seconds: 10));
+    });
 
     testWidgets('shows when it last synced, never, or why not', (tester) async {
       final pc = _Pc();
@@ -467,52 +526,9 @@ void main() {
   group('AI tab', () {
     setUp(() {
       store.saveHost(host);
-      store.updateCompanion(store.companion.withMachine('h1'));
-    });
-
-    testWidgets('shared memory loads and saves through a connected computer', (tester) async {
-      final pc = _Pc();
-      companion.watch('s1', 'h1', CompanionAgent(pc.run));
-      await show(tester, const SharedMemoryScreen());
-      expect(find.text('- Be brief.\n'), findsOneWidget);
-      expect(find.text('Through omarchy'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), _nasty);
-      await tester.pump();
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-      expect(pc.shared, _nasty);
-      expect(find.text('Saved and synced'), findsOneWidget);
-    });
-
-    testWidgets('shared memory offers to connect when no computer is', (tester) async {
-      store.saveHost(const Host(id: 'pc', label: 'desk', address: 'pc', username: 'me'));
-      store.updateCompanion(store.companion.withMachine('pc'));
-      await show(tester, const SharedMemoryScreen());
-      expect(find.text('Connect to a computer'), findsOneWidget);
-      expect(find.text('Connect to desk'), findsOneWidget);
-      expect(tester.widget<TextButton>(find.widgetWithText(TextButton, 'Save')).onPressed, isNull);
-      // Let the store's delayed save run.
-      await tester.pump(const Duration(seconds: 1));
-    });
-
-    testWidgets('shared memory shows the computer\'s refusal', (tester) async {
-      final pc = _Pc();
-      companion.watch(
-        's1',
-        'h1',
-        CompanionAgent((c) {
-          if (c.contains('shared set')) {
-            return Future.value(_out({'ok': false, 'error': 'Memory sync is off on this computer.'}));
-          }
-          return pc.run(c);
-        }),
+      store.updateCompanion(
+        store.companion.withMachine('h1').copyWith(hub: SessionsHub.github, repository: 'me/ai-sessions'),
       );
-      await show(tester, const SharedMemoryScreen());
-      await tester.enterText(find.byType(TextField), 'x');
-      await tester.pump();
-      await tester.tap(find.text('Save'));
-      await tester.pumpAndSettle();
-      expect(find.text('Memory sync is off on this computer.'), findsOneWidget);
     });
 
     testWidgets('"Sync all now" syncs every connected computer and sums up', (tester) async {
@@ -525,6 +541,7 @@ void main() {
       await show(tester, const AiHomeScreen());
       expect(find.text('Connected · asks this phone · synced 2 min ago'), findsNWidgets(2));
 
+      await tester.scrollUntilVisible(find.text('Sync all now'), 200);
       await tester.tap(find.text('Sync all now'));
       await tester.pumpAndSettle();
       expect(a.count('sync'), 1);
@@ -542,10 +559,79 @@ void main() {
 
     testWidgets('"Sync all now" with nothing connected says so', (tester) async {
       await show(tester, const AiHomeScreen());
+      await tester.scrollUntilVisible(find.text('Sync all now'), 200);
       await tester.tap(find.text('Sync all now'));
       await tester.pump();
       expect(find.text('No computer with AI is connected'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
+    });
+  });
+
+  group('Memory screen', () {
+    late List<String> asked;
+
+    HindsightClient client({Map<String, HindsightReply>? replies}) {
+      asked = [];
+      return HindsightClient(
+        url: 'http://hs:8888/',
+        apiKey: 'k',
+        bank: 'amir',
+        send: (method, uri, {token, body}) async {
+          asked.add('$method ${uri.path}${uri.hasQuery ? '?${uri.query}' : ''}${body == null ? '' : ' ${jsonEncode(body)}'}');
+          expect(token, 'k');
+          final key = '$method ${uri.path}';
+          if (replies != null && replies.containsKey(key)) return replies[key]!;
+          if (key.endsWith('/memories/recall')) {
+            return (status: 200, json: {'results': [{'id': 'm1', 'text': 'The staging server is staging.example.com', 'context': 'Claude Code memory note'}]});
+          }
+          if (key.endsWith('/memories/list')) {
+            return (status: 200, json: {'items': [{'id': 'm2', 'text': 'Use pnpm in the web app', 'mentioned_at': DateTime.now().toUtc().toIso8601String()}], 'total': 1});
+          }
+          if (key.endsWith('/memories')) return (status: 200, json: {'success': true, 'operation_id': 'op1'});
+          if (key.endsWith('/operations')) {
+            final waiting = uri.queryParameters['status'] == 'pending';
+            return (status: 200, json: {'operations': [if (waiting) {'id': 'op1', 'operation_type': 'retain', 'status': 'pending', 'created_at': DateTime.now().toUtc().toIso8601String()}]});
+          }
+          return (status: 404, json: null);
+        },
+      );
+    }
+
+    testWidgets('searches, browses, adds and shows what is pending', (tester) async {
+      final c = client();
+      await show(tester, HindsightMemoryScreen(client: c));
+      await tester.enterText(find.byType(TextField), 'staging');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(find.text('The staging server is staging.example.com'), findsOneWidget);
+      expect(asked, contains('POST /v1/default/banks/amir/memories/recall {"query":"staging","budget":"mid","max_tokens":4096}'));
+
+      await tester.tap(find.text('Recent'));
+      await tester.pumpAndSettle();
+      expect(find.text('Use pnpm in the web app'), findsOneWidget);
+      expect(find.text('1 memories in "amir", newest first'), findsOneWidget);
+
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'Deploys go out on Fridays');
+      await tester.tap(find.text('Keep in memory'));
+      await tester.pumpAndSettle();
+      final retain = asked.firstWhere((a) => a.startsWith('POST /v1/default/banks/amir/memories {'));
+      expect(retain, contains('"content":"Deploys go out on Fridays"'));
+      expect(retain, contains('"async":true'));
+      expect(find.text('retain'), findsOneWidget, reason: 'it moved on to Pending');
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('a refused key is said plainly', (tester) async {
+      final c = client(replies: {'GET /v1/default/banks/amir/memories/list': (status: 401, json: null)});
+      await show(tester, HindsightMemoryScreen(client: c, initialTab: 1));
+      expect(find.text('The Hindsight server refused the API key.'), findsOneWidget);
+    });
+
+    testWidgets('without a server it leads to the setup', (tester) async {
+      await show(tester, const HindsightMemoryScreen());
+      expect(find.text('Set up AI memory'), findsOneWidget);
     });
   });
 }

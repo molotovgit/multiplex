@@ -54,7 +54,7 @@ class PairingFlow {
   final ComputerPairing _computer;
 
   /// The key that is this phone's identity on paired computers. Its own
-  /// key, never shared (the memory sync key is copied to every computer,
+  /// key, never shared (the sessions sync key is copied to every computer,
   /// so it must not log in anywhere).
   static const phoneKeyName = ComputerPairing.phoneKeyName;
 

@@ -20,10 +20,10 @@ class AiTool {
   /// Found on the computer.
   final bool installed;
 
-  /// The companion looks after it there: memory, hooks, tmux.
+  /// The companion looks after it there: sessions, hooks, tmux.
   final bool enabled;
 
-  /// Its memory syncs.
+  /// Hindsight is wired into it there: it shares the AI memory.
   final bool memory;
 
   /// Its sessions can be continued on another computer.

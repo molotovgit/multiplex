@@ -1,6 +1,6 @@
 // The companion on a real Android device or emulator: the whole app, its
 // native SSH, and the system fingerprint prompt. Two computers run sshd with
-// the phone's key: one keeps the memory hub, the other plays the Omarchy
+// the phone's key: one keeps the sessions hub, the other plays the Omarchy
 // desktop. Run by tool/companion_device_test.sh, which starts them and
 // touches the emulator's fingerprint sensor when the prompt is up.
 import 'dart:convert';
@@ -109,8 +109,14 @@ void main() {
     final companion = CompanionService(store, sessions);
     await tester.pumpWidget(MultiplexApp(store: store, sessions: sessions, companion: companion));
 
-    // First open: choose where Claude's memory is kept.
-    await until(tester, find.text('Your AI, on every computer'));
+    // First open: the AI memory (Hindsight). No server here, so not now;
+    // then where the sessions are kept, from the AI tab's steps.
+    await until(tester, find.text('One memory for all your AIs'));
+    await tapWhenShown(tester, 'Not now');
+    await until(tester, find.text('Continue work across computers').hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue work across computers').hitTestable().first);
+    await until(tester, find.text('Carry on from any computer'));
     await tapWhenShown(tester, 'Your server');
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
@@ -119,12 +125,12 @@ void main() {
     await tapWhenShown(tester, 'Prepare server');
     await until(tester, find.textContaining('The server is ready'), seconds: 90);
     await tapWhenShown(tester, 'Done');
-    expect(store.companion.hub, MemoryHub.vps);
+    expect(store.companion.hub, SessionsHub.vps);
     expect(store.companion.onboarded, isTrue);
 
     // A first run lands on the AI tab. The desktop is added by its pairing
     // code (typed: an emulator has no camera), then becomes a companion.
-    // Wait for the memory setup to finish closing: until then the tab sits
+    // Wait for the sessions setup to finish closing: until then the tab sits
     // under it and a tap there would be lost with the page.
     await until(tester, find.text('Add a computer').hitTestable());
     await tester.pumpAndSettle();
@@ -152,13 +158,13 @@ void main() {
     final status = jsonDecode(await onDesk('${CompanionAgent.program} status')) as Map<String, dynamic>;
     expect(status['hooks'], isTrue);
     expect(status['last_error'], isEmpty);
-    // The desktop's memory reached the hub server.
+    // The desktop's first sessions sync reached the hub server.
     final hub = sessions.sessionFor('hub')!;
     final log = await hub.ssh.exec(
       command: 'git --git-dir "\$HOME/multiplex-memory.git" log --format=%s',
       maxBytes: 1 << 16,
     );
-    expect(log.stdout, contains('Memory from omarchy'));
+    expect(log.stdout, contains('Sessions from omarchy'));
 
     // Root by fingerprint: the owner saves the root password once.
     await tapWhenShown(tester, 'Root by fingerprint');

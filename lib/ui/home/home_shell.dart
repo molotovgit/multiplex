@@ -82,7 +82,7 @@ class _HomeShellState extends State<HomeShell> {
   /// Where Settings is in [_destinations].
   static const _settingsIndex = 2;
 
-  // A first run lands on the AI tab, behind the memory setup.
+  // A first run lands on the AI tab, behind the AI memory setup.
   late final _pager = PageController(initialPage: _index);
 
   /// Keeps the screens, and which one is open, when a theme change moves

@@ -4,8 +4,8 @@ import 'dart:io' show gzip;
 import '../src/rust/api/ssh_types.dart';
 import 'companion_requests.dart';
 import 'companion_settings.dart';
+import 'hindsight.dart';
 import 'live_sessions.dart';
-import 'memory_history.dart';
 
 /// Runs one command on the computer and returns what it printed.
 typedef RemoteRun = Future<ExecOutput> Function(String command);
@@ -38,6 +38,9 @@ class AgentStatus {
     required this.pending,
     this.tools = const [],
     this.tmux = false,
+    this.hindsightServer = '',
+    this.hindsightBank = '',
+    this.hindsightWired = const [],
   });
 
   final String version;
@@ -61,11 +64,24 @@ class AgentStatus {
   /// AI tools start inside tmux there, so the phone can message them.
   final bool tmux;
 
+  /// The Hindsight server its AI tools keep their memory on; empty when
+  /// none (or the agent is older than Hindsight).
+  final String hindsightServer;
+  final String hindsightBank;
+
+  /// The AI tools Hindsight is wired into there, by id.
+  final List<String> hindsightWired;
+
+  /// Its AI tools share the Hindsight memory at [url] in [bank].
+  bool usesHindsight(String url, String bank) =>
+      hindsightServer.isNotEmpty && hindsightServer == url && hindsightBank == bank && hindsightWired.isNotEmpty;
+
   /// "Synced 2 min ago" or "Never synced".
   String syncLabel({DateTime? now}) => lastSync == null ? 'Never synced' : 'Synced ${ago(lastSync!, now: now)}';
 
   factory AgentStatus.fromJson(Map<String, dynamic> j) {
     final config = j['config'];
+    final hindsight = j['hindsight'] is Map ? (j['hindsight'] as Map).cast<String, dynamic>() : const <String, dynamic>{};
     return AgentStatus(
       version: j['version'] as String? ?? '',
       machine: j['machine'] as String? ?? '',
@@ -77,6 +93,9 @@ class AgentStatus {
       pending: (j['pending'] as num?)?.toInt() ?? 0,
       tools: [for (final t in (j['tools'] as List? ?? const [])) '$t'],
       tmux: config is Map && config['tmux'] == true,
+      hindsightServer: hindsight['server'] as String? ?? '',
+      hindsightBank: hindsight['bank'] as String? ?? '',
+      hindsightWired: [for (final t in (hindsight['wired'] as List? ?? const [])) '$t'],
     );
   }
 }
@@ -250,7 +269,8 @@ class CompanionAgent {
     await desktop('clipboard-set', '@file');
   }
 
-  /// Writes the agent's settings and Claude's hooks, and syncs once.
+  /// Writes the agent's settings and the AI tools' hooks, and syncs the
+  /// sessions once.
   Future<Map<String, dynamic>> setup({
     required String machine,
     required CompanionSettings settings,
@@ -263,7 +283,7 @@ class CompanionAgent {
       '--machine ${quote(machine)}',
       '--remote ${quote(remote ?? '')}',
       '--key ${hasKey ? '"$keyPath"' : "''"}',
-      '--sync ${settings.memorySync && remote != null ? 'on' : 'off'}',
+      '--sync ${settings.syncSessions && remote != null ? 'on' : 'off'}',
       '--sessions ${settings.syncSessions ? 'on' : 'off'}',
       '--relay ${settings.relay.name}',
       '--root ${root ? 'on' : 'off'}',
@@ -284,12 +304,12 @@ class CompanionAgent {
     return result['root_pam'] == true;
   }
 
-  /// Takes Claude's hooks out again; memory stays where it is.
+  /// Takes the AI tools' hooks out again; sessions stay in the hub.
   Future<void> uninstall() => _call('uninstall');
 
   Future<AgentStatus> status() async => AgentStatus.fromJson(await _call('status'));
 
-  /// Brings in other computers' memory and shares this one's.
+  /// Brings in other computers' sessions and shares this one's.
   Future<Map<String, dynamic>> sync() => _call('sync');
 
   /// Prepares the hub on the server that keeps it, letting [publicKey] in
@@ -331,36 +351,30 @@ class CompanionAgent {
     return json['command'] as String;
   }
 
-  /// The memory's saved versions, newest first; with [path], only those
-  /// that changed that file.
-  Future<List<MemoryVersion>> history({int limit = 50, String? path}) async {
-    final only = path == null ? '' : ' --path ${quote(path)}';
-    final json = await _call('history --limit $limit$only');
-    return [
-      for (final v in (json['versions'] as List? ?? const []))
-        if (v is Map) MemoryVersion.fromJson(v.cast<String, dynamic>()),
-    ];
+  /// Which Hindsight server and bank this computer's AI tools use, and
+  /// which tools are wired. With [offline], the server is not asked.
+  Future<HindsightHostStatus> hindsightStatus({bool offline = false}) async =>
+      HindsightHostStatus.fromJson(await _call('hindsight status${offline ? ' --offline' : ''}'));
+
+  /// Points every AI tool on this computer at the Hindsight server [url],
+  /// bank [bank], with Hindsight's own installer. [apiKey] goes as a private
+  /// file, never on a command line, so without [writeSecret] nothing is
+  /// done. Takes a while: the installer comes from npm.
+  Future<HindsightHostStatus> hindsightSetup({required String url, required String bank, required String apiKey}) async {
+    final write = writeSecret;
+    if (write == null) throw const AgentError('This connection cannot hand over the API key safely.');
+    await _run('umask 077 && mkdir -p "\$HOME/.local/state/multiplex"');
+    await write(hindsightKeyFile, apiKey);
+    return HindsightHostStatus.fromJson(await _call('hindsight setup --url ${quote(url)} --bank ${quote(bank)}'));
   }
 
-  /// [path] as it was in version [rev], with what that version changed.
-  Future<MemoryFileVersion> show(String rev, String path) async =>
-      MemoryFileVersion.fromJson(await _call('show ${quote(rev)} ${quote(path)}'));
+  /// Unwires Hindsight from this computer's AI tools; with [forget], its
+  /// config (and key) goes too. The memory stays on the server.
+  Future<HindsightHostStatus> hindsightOff({bool forget = false}) async =>
+      HindsightHostStatus.fromJson(await _call('hindsight off${forget ? ' --forget' : ''}'));
 
-  /// Brings the memory (or just [path]) back to version [rev], saved as a
-  /// new version on top and synced to every computer.
-  Future<RestoreResult> restore(String rev, {String? path}) async {
-    final only = path == null ? '' : ' --path ${quote(path)}';
-    return RestoreResult.fromJson(await _call('restore ${quote(rev)}$only'));
-  }
-
-  /// The memory every AI tool reads on every computer
-  /// (shared/MEMORY.md in the hub).
-  Future<String> sharedGet() async => (await _call('shared get'))['text'] as String? ?? '';
-
-  /// Replaces the shared memory with [text] (empty ends it) and syncs it, so
-  /// every computer puts it in each AI tool's instructions. Returns the new
-  /// version.
-  Future<String> sharedSet(String text) async => (await _call('shared set', input: text))['rev'] as String? ?? '';
+  /// Where [hindsightSetup] leaves the key for the agent, relative to home.
+  static const hindsightKeyFile = '.local/state/multiplex/hindsight.in';
 
   /// The AI tools the companion knows, and which it looks after here.
   Future<List<AiTool>> tools() async => AiTool.listFrom(await _call('tools'));

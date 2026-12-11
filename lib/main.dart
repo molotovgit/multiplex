@@ -57,7 +57,7 @@ Future<void> main() async {
   );
   // Looks for a new version on GitHub (Android, at most once a day).
   final updates = UpdateController(store: store, platform: const AndroidUpdatePlatform());
-  // Claude's questions from companion computers, and memory sync setup.
+  // Claude's questions from companion computers, and the AI memory setup.
   final companion = CompanionService(store, sessions);
   // A notification per waiting request, answerable from the notification.
   CompanionNotices(companion, store);

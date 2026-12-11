@@ -4,10 +4,10 @@ import '../../app/app_scope.dart';
 import '../../app/theme.dart';
 import '../../companion/companion_scope.dart';
 import 'inbox_sheet.dart';
-import 'memory_setup_screen.dart';
+import 'hindsight_setup_screen.dart';
 
-/// Opens the Claude memory setup once, the first time the unlocked app
-/// shows. Sits inside the lock, so nothing shows before unlocking.
+/// Opens the AI memory (Hindsight) setup once, the first time the unlocked
+/// app shows: the first step of the AI tab's guided setup. Sits inside the lock, so nothing shows before unlocking.
 class CompanionFirstRun extends StatefulWidget {
   const CompanionFirstRun({super.key, required this.child});
 
@@ -23,7 +23,7 @@ class _CompanionFirstRunState extends State<CompanionFirstRun> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || CompanionScope.read(context) == null) return;
-      if (!AppScope.store(context).companion.onboarded) MemorySetupScreen.open(context, firstRun: true);
+      if (!AppScope.store(context).companion.onboarded) HindsightSetupScreen.open(context, firstRun: true);
     });
   }
 

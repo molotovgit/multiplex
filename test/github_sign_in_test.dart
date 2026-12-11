@@ -74,7 +74,7 @@ void main() {
       final made = github.requests.firstWhere((r) => r.path == '/user/repos');
       expect(made.json, containsPair('private', true));
       final key = github.requests.firstWhere((r) => r.path.endsWith('/keys'));
-      expect(key.json, {'title': 'Multiplex memory sync', 'key': 'ssh-ed25519 AAAA sync', 'read_only': false});
+      expect(key.json, {'title': 'Multiplex sessions sync', 'key': 'ssh-ed25519 AAAA sync', 'read_only': false});
       expect(key.token, 'gho_once');
     });
 
