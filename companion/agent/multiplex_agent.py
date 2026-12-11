@@ -4,21 +4,22 @@
 The Multiplex phone app installs this file over SSH on every machine the user
 adds. It does four jobs, all driven by the phone or by the tools' own hooks:
 
-* Memory sync. The memory of every enabled AI tool (Claude Code, Codex,
-  Gemini CLI, opencode, Qwen Code; see TOOLS) and, if wanted, session
-  transcripts are kept in a private git "hub" (a GitHub repository or a bare
-  repository on the user's VPS), each tool under its own folder. One shared
-  memory (shared/MEMORY.md) is mirrored into every tool's global instruction
-  file. Every machine pulls when a session starts and pushes when one stops,
-  so any machine continues with the same memory. Project folders are stored
-  with the home folder written as "~", so /home/amir/Work/app on one machine
-  and /root/Work/app on another share one memory.
+* Memory. The AI memory every computer shares is a self-hosted Hindsight
+  server (`hindsight setup|status|off`): its official installer wires hooks,
+  MCP and skills into every AI tool it finds here; the server URL, the bank
+  and the API key live in ~/.hindsight/coding-agent.json (mode 0600). The key
+  reaches this computer as a private file, never on a command line.
+* Sessions. Session transcripts of the tools that can resume one (Claude
+  Code, Codex) are kept in a private git "hub" (a GitHub repository or a bare
+  repository on the user's VPS), so work started on one machine continues on
+  another. Project folders are stored with the home folder written as "~", so
+  /home/amir/Work/app on one machine and /root/Work/app on another match.
 * Relay. When Claude asks a question (AskUserQuestion), wants a permission, or
   sudo wants the root password, the request is put in an inbox the phone
   watches. The phone answers (after a fingerprint for root) and the hook hands
   the answer back to Claude. With no phone watching, nothing changes: Claude
   asks in the terminal as usual. Codex has no such hooks; its turn-complete
-  `notify` tells the phone when it finished (and pushes the memory).
+  `notify` tells the phone when it finished (and pushes the sessions).
 * Continue work. Lists the sessions of every machine and prepares one so
   the tool that ran it (`claude --resume`, `codex resume`) carries on here.
 * Omarchy desktop actions (lock, theme, clipboard, screenshot, volume, media,
@@ -37,7 +38,6 @@ import gzip
 import hashlib
 import json
 import os
-import posixpath
 import re
 import shlex
 import shutil
@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-VERSION = "1.7.0"
+VERSION = "2.0.0"
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -185,10 +185,10 @@ def local_path(path: str, home_path: str | None = None) -> str:
 # AI coding tools
 #
 # Every tool the companion knows is one row of TOOLS: where it keeps its
-# files, which of them are memory (synced through the hub under "<id>/"),
-# which are never synced, its global instruction file (which carries the
-# shared memory block), and, only where verified against the real tool, how
-# its sessions are resumed and how it reaches the phone.
+# files, its global instruction file (only to take out the shared memory
+# block older agents wrote there), and, only where verified against the real
+# tool, how its sessions are resumed (synced through the hub under "<id>/")
+# and how it reaches the phone. Its memory is Hindsight's (see HINDSIGHT).
 
 # Never synced, wherever they are: credentials, tokens, databases, logs.
 COMMON_NEVER = (
@@ -284,9 +284,7 @@ class Tool:
     label: str
     binaries: tuple[str, ...]  # any of these on PATH means installed
     home: str  # its folder, relative to the home folder
-    instructions: str  # global instruction file in its folder (carries the shared memory)
-    memory: tuple[str, ...]  # globs in its folder; a folder means everything in it
-    never: tuple[str, ...] = ()  # names never synced, on top of COMMON_NEVER
+    instructions: str  # global instruction file in its folder (older agents put shared memory there)
     home_env: str = ""  # variable that moves its folder
     transcripts: str = ""  # glob of session files, when a session can be resumed elsewhere
     session_id: str = r".+"  # the session id at the end of a session file's name
@@ -294,7 +292,7 @@ class Tool:
     resume: str = ""  # command that continues a session; {id} is quoted
     relay: str = ""  # "hooks": Claude Code hooks; "notify": Codex's turn-complete notify
     portable_projects: bool = False  # its projects/<encoded cwd> names carry the home folder
-    commands: tuple[str, ...] = ()  # where our "sync-memory" command file goes, if the tool has one
+    hindsight: tuple[str, ...] = ()  # files, relative to home, where Hindsight's installer wires it
     direct: tuple[str, ...] = ("-h", "--help", "-v", "-V", "--version")  # args that skip tmux
     subcommands: tuple[str, ...] = ()  # first args that are not an interactive session (skip tmux)
 
@@ -303,7 +301,7 @@ class Tool:
         return Path(custom) if custom else home() / self.home
 
     def skipped(self, rel: str) -> bool:
-        return any(fnmatchcase(part, pat) for part in rel.split("/") for pat in COMMON_NEVER + self.never)
+        return any(fnmatchcase(part, pat) for part in rel.split("/") for pat in COMMON_NEVER)
 
     def installed(self) -> bool:
         local_bin = home() / ".local" / "bin"
@@ -319,27 +317,13 @@ TOOLS: dict[str, Tool] = {
             ("claude",),
             ".claude",
             "CLAUDE.md",
-            memory=(
-                "CLAUDE.md",
-                "keybindings.json",
-                "skills",
-                "commands",
-                "agents",
-                "rules",
-                "output-styles",
-                "agent-memory",
-                "workflows",
-                "themes",
-                "projects/*/memory",
-            ),
-            never=("settings.json", "settings.local.json"),
             home_env="CLAUDE_CONFIG_DIR",
             transcripts="projects/*/*.jsonl",
             reader=read_transcript,
             resume="claude --resume {id}",
             relay="hooks",
             portable_projects=True,
-            commands=("commands/sync-memory.md",),
+            hindsight=(".claude/settings.json",),
             direct=("-p", "--print", "-h", "--help", "-v", "--version"),
             subcommands=("mcp", "config", "update", "doctor", "install", "setup-token", "plugin", "migrate-installer"),
         ),
@@ -349,17 +333,13 @@ TOOLS: dict[str, Tool] = {
             ("codex",),
             ".codex",
             "AGENTS.md",
-            memory=("AGENTS.md", "skills"),
-            # .system: the skills Codex installs itself.
-            never=(".system", "config.toml", "history.jsonl", "installation_id"),
             home_env="CODEX_HOME",
             transcripts="sessions/*/*/*/rollout-*.jsonl",
             session_id=UUID_RE,
             reader=read_codex_session,
             resume="codex resume {id}",
             relay="notify",
-            # No commands: Codex 0.174 has no ~/.codex/prompts custom prompts
-            # (they gave way to skills), so there is nowhere to put one.
+            hindsight=(".codex/hooks.json", ".codex/config.toml"),
             direct=("-h", "--help", "-V", "--version"),
             subcommands=(
                 "exec",
@@ -385,8 +365,7 @@ TOOLS: dict[str, Tool] = {
             ("gemini",),
             ".gemini",
             "GEMINI.md",
-            memory=("GEMINI.md",),
-            never=("settings.json", "google_accounts.json", "installation_id", "tmp"),
+            # Hindsight's installer has no Gemini CLI support (only Antigravity's `agy`).
             direct=("-p", "--prompt", "-h", "--help", "-v", "--version"),
             subcommands=("mcp", "extensions"),
         ),
@@ -396,8 +375,7 @@ TOOLS: dict[str, Tool] = {
             ("opencode",),
             ".config/opencode",
             "AGENTS.md",
-            memory=("AGENTS.md",),
-            never=("opencode.json", "cli.json"),
+            hindsight=(".config/opencode/opencode.json", ".config/opencode/opencode.jsonc"),
         ),
         Tool(
             "qwen",
@@ -405,11 +383,16 @@ TOOLS: dict[str, Tool] = {
             ("qwen",),
             ".qwen",
             "QWEN.md",
-            memory=("QWEN.md",),
-            never=("settings.json", "installation_id", "tmp"),
+            hindsight=(".qwen/settings.json",),
         ),
     )
 }
+
+# Tools the companion does not run or sync, but whose Hindsight wiring
+# `hindsight status` reports.
+HINDSIGHT_ONLY = (
+    Tool("cursor", "Cursor Agent", ("cursor-agent",), ".cursor", "", hindsight=(".cursor/hooks.json", ".cursor/mcp.json")),
+)
 
 
 def default_tools() -> list[str]:
@@ -431,11 +414,11 @@ def claude_dir() -> Path:
 # ---------------------------------------------------------------------------
 # What is synced
 #
-# A file's path in the hub is "<tool id>/<its path in the tool's folder>",
-# with Claude's project folder names made portable. Sessions metadata lives
-# in sessions/ and the shared memory in shared/MEMORY.md.
-
-SHARED_FILE = "shared/MEMORY.md"
+# Only sessions. A transcript's path in the hub is "<tool id>/<its path in
+# the tool's folder>", with Claude's project folder names made portable;
+# sessions/ holds each session's metadata. Hubs written by agents before 2.0
+# also hold the tools' memory files and shared/MEMORY.md: they are left there
+# untouched and never applied (memory is Hindsight's now).
 
 
 def glob_match(rel: str, pattern: str) -> bool:
@@ -469,67 +452,31 @@ def is_session_file(path: str) -> bool:
     return bool(found and found[0].transcripts and glob_match(found[1], found[0].transcripts))
 
 
-def is_instructions(path: str) -> bool:
-    found = split_hub(path)
-    return bool(found and found[1] == found[0].instructions)
-
-
 def session_id_of(tool: Tool, path: Path) -> str:
     m = re.search(f"({tool.session_id})$", path.stem)
     return m.group(1) if m else ""
 
 
 def local_files(cfg: dict) -> dict[str, Path]:
-    """Synced files on this machine, keyed by their path in the hub. An
-    instruction file holding nothing but the shared memory block is left out."""
+    """Session transcripts on this machine from the last `days` days, keyed
+    by their path in the hub. None while sessions are off."""
     found: dict[str, Path] = {}
+    if not cfg.get("sessions"):
+        return found
     cutoff = time.time() - int(cfg.get("days", 30)) * 86400
-
-    def add(tool: Tool, root: Path, p: Path) -> None:
-        rel = str(p.relative_to(root)).replace(os.sep, "/")
-        if tool.skipped(rel):
-            return
-        if rel == tool.instructions and not split_block(file_text(p))[0]:
-            return
-        if rel in tool.commands and COMMAND_TAG in file_text(p):
-            return  # our own command file: each machine writes its own
-        found[to_hub(tool, rel)] = p
-
     for tool in enabled_tools(cfg):
         root = tool.dir()
-        if not root.is_dir():
+        if not tool.transcripts or not root.is_dir():
             continue
-        for pattern in tool.memory:
-            for base in sorted(root.glob(pattern)):
-                if base.is_file():
-                    add(tool, root, base)
-                    continue
-                for dirpath, dirnames, filenames in os.walk(base):
-                    dirnames[:] = [d for d in dirnames if not tool.skipped(d)]
-                    for fn in filenames:
-                        p = Path(dirpath) / fn
-                        if not p.is_symlink() and p.is_file():
-                            add(tool, root, p)
-        if cfg.get("sessions") and tool.transcripts:
-            for t in root.glob(tool.transcripts):
-                if t.is_file() and t.stat().st_mtime >= cutoff:
-                    add(tool, root, t)
+        for t in root.glob(tool.transcripts):
+            rel = str(t.relative_to(root)).replace(os.sep, "/")
+            if not tool.skipped(rel) and t.is_file() and t.stat().st_mtime >= cutoff:
+                found[to_hub(tool, rel)] = t
     return found
 
 
 def wanted_locally(path: str, cfg: dict) -> bool:
-    return bool(cfg.get("sessions")) or not is_session_file(path)
-
-
-# ---------------------------------------------------------------------------
-# Shared memory: shared/MEMORY.md in the hub, mirrored into every enabled
-# tool's global instruction file between two markers. Only the block is
-# ours; the rest of the file is the tool's own memory and syncs (without the
-# block) under the tool's folder.
-
-BLOCK_START = "<!-- multiplex:shared:start -->"
-BLOCK_END = "<!-- multiplex:shared:end -->"
-BLOCK_RE = re.compile(rf"(?ms)^{re.escape(BLOCK_START)}[ \t]*\n(.*?)^{re.escape(BLOCK_END)}[ \t]*(?:\n|\Z)")
+    return bool(cfg.get("sessions")) and is_session_file(path)
 
 
 def file_text(p: Path) -> str:
@@ -537,86 +484,60 @@ def file_text(p: Path) -> str:
     return data.decode(errors="replace") if data is not None else ""
 
 
-def norm_text(text: str) -> str:
-    """Text as it is kept: no blank lines around it, one newline at the end."""
-    text = text.strip("\n")
-    return text + "\n" if text.strip() else ""
+# ---------------------------------------------------------------------------
+# Left behind by agents before 2.0, taken out when Hindsight takes over: the
+# shared memory block they mirrored into every tool's instruction file, and
+# the "sync-memory" command they put in Claude Code. Both are ours only while
+# they carry our markers; nothing else in those files is touched.
+
+BLOCK_START = "<!-- multiplex:shared:start -->"
+BLOCK_END = "<!-- multiplex:shared:end -->"
+BLOCK_RE = re.compile(rf"(?ms)^{re.escape(BLOCK_START)}[ \t]*\n(.*?)^{re.escape(BLOCK_END)}[ \t]*(?:\n|\Z)")
+COMMAND_TAG = "multiplex-agent command"
+OLD_COMMANDS = (("claude", "commands/sync-memory.md"),)
 
 
-def split_block(text: str) -> tuple[str, str | None]:
-    """(the file without the block, the block's text or None)."""
+def without_block(text: str) -> str:
+    """[text] without our shared memory block."""
     m = BLOCK_RE.search(text)
     if not m:
-        return text, None
+        return text
     before, after = text[: m.start()].rstrip("\n"), text[m.end() :].lstrip("\n")
     outside = "\n\n".join(p for p in (before, after) if p)
-    if outside and not outside.endswith("\n"):
-        outside += "\n"
-    return outside, norm_text(m.group(1))
-
-
-def with_block(outside: str, shared: str) -> str:
-    block = f"{BLOCK_START}\n{shared}{BLOCK_END}\n"
-    return outside.rstrip("\n") + "\n\n" + block if outside.strip() else block
-
-
-def write_instructions(dst: Path, outside: str, shared: str) -> bool:
-    """Makes `dst` hold `outside` plus, when there is shared memory, the
-    block. A block already in the file stays where it is unless the rest of
-    the file changed. Returns whether the file changed."""
-    current = file_text(dst) if dst.exists() else None
-    cur_out, cur_in = split_block(current or "")
-    if not shared:
-        new = outside
-    elif cur_in is not None and cur_out == outside:
-        m = BLOCK_RE.search(current)
-        new = current[: m.start()] + f"{BLOCK_START}\n{shared}{BLOCK_END}\n" + current[m.end() :]
-    else:
-        new = with_block(outside, shared)
-    if new == (current or ""):
-        return False
-    if not new:
-        dst.unlink()
-        return True
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(f".{dst.name}.mx.tmp")
-    tmp.write_text(new)
-    os.replace(tmp, dst)
-    return True
-
-
-def shared_state_path() -> Path:
-    return state_dir() / "shared.json"
-
-
-def last_shared() -> str | None:
-    """The shared memory as last written into the blocks here."""
-    with contextlib.suppress(OSError, ValueError):
-        return json.loads(shared_state_path().read_text())["text"]
-    return None
-
-
-def edited_shared(cfg: dict) -> str | None:
-    """A block edited here since the last sync: its text, or None. When
-    several tools' blocks were edited, the most recently changed file wins
-    (ties go to the earlier tool in TOOLS)."""
-    base = last_shared()
-    if base is None:
-        base = norm_text(file_text(repo_dir() / SHARED_FILE))
-    edits = []
-    for order, tool in enumerate(enabled_tools(cfg)):
-        p = tool.dir() / tool.instructions
-        inside = split_block(file_text(p))[1] if p.is_file() else None
-        if inside is not None and inside != base:
-            edits.append((p.stat().st_mtime, -order, inside))
-    return max(edits)[2] if edits else None
+    return outside + "\n" if outside and not outside.endswith("\n") else outside
 
 
 def remove_block(tool: Tool) -> bool:
+    """Takes our block out of the tool's instruction file (deleting a file
+    that held nothing else). Returns whether the file changed."""
+    if not tool.instructions:
+        return False
     p = tool.dir() / tool.instructions
     if not p.is_file():
         return False
-    return write_instructions(p, split_block(file_text(p))[0], "")
+    text = file_text(p)
+    new = without_block(text)
+    if new == text:
+        return False
+    if new.strip():
+        write_atomic(p, new, mode=p.stat().st_mode & 0o777)
+    else:
+        p.unlink()
+    return True
+
+
+def remove_commands() -> None:
+    for tool_id, rel in OLD_COMMANDS:
+        path = TOOLS[tool_id].dir() / rel
+        if path.is_file() and COMMAND_TAG in file_text(path):
+            path.unlink()
+
+
+def remove_old_memory() -> list[str]:
+    """Takes out what agents before 2.0 left in the tools for memory sync.
+    Returns the tools whose instruction file changed."""
+    remove_commands()
+    return [t.id for t in TOOLS.values() if remove_block(t)]
 
 
 # ---------------------------------------------------------------------------
@@ -706,9 +627,9 @@ def git(cfg: dict, *args: str, check: bool = True, timeout: int = 60) -> subproc
 
 GITATTRIBUTES = "*.md merge=union\n*.jsonl merge=union\n"
 HUB_README = (
-    "# AI memory\n\nKept in step by Multiplex (multiplex-agent): each AI tool's memory in its own\n"
-    "folder (claude/, codex/, ...), shared/MEMORY.md in every tool's instructions. Each machine\n"
-    "pulls when a session starts and pushes when it stops. Do not put secrets here.\n"
+    "# AI sessions\n\nKept in step by Multiplex (multiplex-agent): each AI tool's sessions in its own\n"
+    "folder (claude/, codex/, ...), so work continues on another computer. Each machine pulls\n"
+    "when a session starts and pushes when it stops. Do not put secrets here.\n"
 )
 
 
@@ -779,13 +700,13 @@ def manifest_path() -> Path:
 
 
 def load_manifest() -> set[str]:
-    """Hub paths applied here at the last sync. Agents before 1.1 kept a
-    plain list of paths inside claude/."""
+    """Sessions applied here at the last sync. Agents before 1.1 kept a
+    plain list of paths inside claude/; before 2.0 it held memory files too,
+    which sync no longer manages."""
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
         data = json.loads(manifest_path().read_text())
-        if isinstance(data, list):
-            return {"claude/" + p for p in data}
-        return set(data["paths"])
+        paths = {"claude/" + p for p in data} if isinstance(data, list) else set(data["paths"])
+        return {p for p in paths if is_session_file(p)}
     return set()
 
 
@@ -794,22 +715,24 @@ def save_manifest(paths: set[str]) -> None:
 
 
 def hub_files(cfg: dict) -> set[str]:
-    """Files in the hub's working tree under the enabled tools' folders."""
+    """Sessions in the hub's working tree under the enabled tools' folders
+    (an older hub's memory files there are left out)."""
     found = set()
     for tool in enabled_tools(cfg):
         root = repo_dir() / tool.id
-        if root.is_dir():
+        if tool.transcripts and root.is_dir():
             for p in root.rglob("*"):
                 if p.is_file():
-                    found.add(key_of(f"{tool.id}/{p.relative_to(root).as_posix()}"))
+                    path = key_of(f"{tool.id}/{p.relative_to(root).as_posix()}")
+                    if is_session_file(path):
+                        found.add(path)
     return found
 
 
 # Sessions go into the hub in compressed pieces: a session only ever grows at
 # its end, so its finished pieces never change again and a sync uploads only
 # the last, small one. (One file packed whole would be a new 40 MB upload at
-# every turn, and could pass GitHub's 100 MB file limit.) Memory stays plain,
-# so its history reads as text.
+# every turn, and could pass GitHub's 100 MB file limit.)
 PARTS = ".parts"
 PART_SIZE = 4 * 1024 * 1024
 PART_NAME = re.compile(r"(.+)\.parts/[0-9]{4}\.gz")
@@ -1033,14 +956,6 @@ def write_session_meta(cfg: dict, path: str, src: Path) -> None:
         write_atomic(dst, json.dumps(meta, indent=1) + "\n")
 
 
-def hub_bytes(path: str, src: Path) -> bytes | None:
-    """What a local file puts in the hub: an instruction file without the
-    shared memory block."""
-    if is_instructions(path):
-        return split_block(file_text(src))[0].encode()
-    return file_bytes(src)
-
-
 def write_if_changed(data: bytes | None, dst: Path) -> bool:
     if data is None or file_bytes(dst) == data:
         return False
@@ -1080,7 +995,7 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
         if scan.get(path) == sig and path in in_hub:
             continue
         written.add(path)
-        if write_hub(path, hub_bytes(path, src)):
+        if write_hub(path, file_bytes(src)):
             changed += 1
             if is_session_file(path):
                 write_session_meta(cfg, path, src)
@@ -1094,17 +1009,9 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
                 sid = session_id_of(split_hub(path)[0], Path(path))
                 with contextlib.suppress(OSError):
                     (work / "sessions" / f"{sid}.json").unlink()
-    shared = edited_shared(cfg)
-    if shared is not None:
-        target = work / SHARED_FILE
-        if shared and write_if_changed(shared.encode(), target):
-            changed += 1
-        elif not shared and target.exists():
-            target.unlink()
-            changed += 1
     git(cfg, "add", "-A")
     if git(cfg, "status", "--porcelain").stdout.strip():
-        git(cfg, "commit", "-q", "-m", f"Memory from {cfg.get('machine')}")
+        git(cfg, "commit", "-q", "-m", f"Sessions from {cfg.get('machine')}")
         result["pushed"] = changed
 
     # 2. Bring in the other machines' changes.
@@ -1124,13 +1031,13 @@ def sync_once(cfg: dict, push: bool = True) -> dict:
         if before != after:
             diff = {key_of(n) for n in git(cfg, "diff", "--name-only", "-z", before, after).stdout.split("\0") if n}
             written -= diff  # another machine changed it too: apply the merged copy
-            result["pulled"] = len([d for d in diff if d.startswith((*prefixes, "shared/"))])
+            result["pulled"] = len([d for d in diff if d.startswith(prefixes) and is_session_file(d)])
 
     # 3. Apply the hub to this machine: only what changed since last time.
     head = git(cfg, "rev-parse", "HEAD", check=False).stdout.strip()
     only = changed_since(cfg, load_applied(cfg))
     if only is not None:
-        only -= {p for p in written if not is_instructions(p)}
+        only -= written
     result["applied"], result["deleted"] = apply_hub(cfg, manifest, local, only=only, scan=seen)
     save_scan(seen)
     if head:
@@ -1155,17 +1062,14 @@ def apply_hub(
     only: set[str] | None = None,
     scan: dict[str, list[int]] | None = None,
 ) -> tuple[int, int]:
-    """Makes the enabled tools' folders match the hub's working tree: copies
-    what differs, deletes what left the hub since the last sync, and writes
-    the shared memory into every instruction file. With [only], just those
-    hub paths are compared and copied. [scan] gets the new size and time of
-    every file written here. Returns (applied, deleted)."""
-    work = repo_dir()
+    """Makes the enabled tools' sessions match the hub's working tree: copies
+    what differs and deletes what left the hub since the last sync. With
+    [only], just those hub paths are compared and copied. [scan] gets the new
+    size and time of every file written here. Returns (applied, deleted)."""
     hub = hub_files(cfg)
-    shared = norm_text(file_text(work / SHARED_FILE))
     applied = deleted = 0
     for path in hub if only is None else hub & only:
-        if not is_instructions(path) and wanted_locally(path, cfg):
+        if wanted_locally(path, cfg):
             dst = hub_to_local(path)
             if write_if_changed(read_hub(path), dst):
                 applied += 1
@@ -1173,27 +1077,12 @@ def apply_hub(
                 scan[path] = sig
     for path in (manifest & set(local)) - hub:
         # Was in the hub last time and is gone now: delete here too.
-        if not is_instructions(path):
-            with contextlib.suppress(OSError):
-                hub_to_local(path).unlink()
-                deleted += 1
-            if scan is not None:
-                scan.pop(path, None)
-    for tool in enabled_tools(cfg):
-        path = f"{tool.id}/{tool.instructions}"
-        dst = tool.dir() / tool.instructions
-        if path in hub:
-            outside = file_text(work / path)
-        elif path in manifest and path in local:
-            outside = ""  # deleted on another machine
-        else:
-            outside = split_block(file_text(dst))[0]
-        if write_instructions(dst, outside, shared):
-            applied += 1
-        if scan is not None and path in scan and (sig := file_sig(dst)) is not None:
-            scan[path] = sig
+        with contextlib.suppress(OSError):
+            hub_to_local(path).unlink()
+            deleted += 1
+        if scan is not None:
+            scan.pop(path, None)
     save_manifest({p for p in hub if wanted_locally(p, cfg)})
-    write_atomic(shared_state_path(), json.dumps({"text": shared}))
     return applied, deleted
 
 
@@ -1259,254 +1148,6 @@ def sync_locked(cfg: dict, push: bool = True) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Memory history: every sync is a commit, so old versions can be read back
-# and restored (as a new commit; history is never rewritten).
-
-
-def history_roots(cfg: dict) -> tuple[str, ...]:
-    """What sync manages in the hub: the enabled tools' folders, the shared
-    memory and the sessions metadata."""
-    return (*(t.id for t in enabled_tools(cfg)), "shared", "sessions")
-
-
-HUB_NOISE = {"README.md", ".gitattributes"}
-SHOW_CAP = 200 * 1024
-MACHINE_IN_MESSAGE = re.compile(r"^(?:Memory|Restored .+) from (.+)$")
-
-
-def check_rev(rev: str) -> str:
-    if not isinstance(rev, str) or not re.fullmatch(r"[0-9a-f]{7,40}", rev):
-        raise SyncError("bad version")
-    return rev
-
-
-def check_path(path: str, roots: tuple[str, ...]) -> str:
-    """A path inside what sync manages, relative and normalized: no "..", no
-    leading "/" or "-", nothing git could read as an option."""
-    if (
-        not isinstance(path, str)
-        or not path
-        or path.startswith(("/", "-"))
-        or "\\" in path
-        or "\0" in path
-        or posixpath.normpath(path) != path
-        or ".." in path.split("/")
-        or path.split("/")[0] not in roots
-    ):
-        raise SyncError("bad path")
-    return path
-
-
-def main_ref(cfg: dict) -> str:
-    if git(cfg, "rev-parse", "--verify", "-q", HUB_REF, check=False).returncode == 0:
-        return HUB_REF
-    return "HEAD"
-
-
-def resolve_rev(cfg: dict, rev: str) -> str:
-    """The full id of a version that is part of the hub's history."""
-    check_rev(rev)
-    proc = git(cfg, "rev-parse", "--verify", "-q", f"{rev}^{{commit}}", check=False)
-    full = proc.stdout.strip()
-    if proc.returncode != 0 or not full:
-        raise SyncError("That version is not in the memory history.")
-    reachable = (
-        git(cfg, "merge-base", "--is-ancestor", full, ref, check=False).returncode == 0
-        for ref in dict.fromkeys((main_ref(cfg), "HEAD"))
-    )
-    if not any(reachable):
-        raise SyncError("That version is not in the memory history.")
-    return full
-
-
-def history_ready(cfg: dict) -> bool:
-    return (repo_dir() / ".git").is_dir() and has_commits(cfg)
-
-
-def fetch_quietly(cfg: dict) -> None:
-    """Best effort: the local clone still has the history when offline."""
-    if cfg.get("sync") and cfg.get("remote") and (repo_dir() / ".git").is_dir():
-        with contextlib.suppress(SyncError, subprocess.TimeoutExpired, OSError):
-            fetch_hub(cfg, 45)
-
-
-def parse_log(raw: str) -> list[dict]:
-    """Parses `git log -z --name-status` with the format below."""
-    versions = []
-    for record in raw.split("\x1e")[1:]:
-        parts = record.split("\0")
-        rev, ctime, author, subject = (parts[0].split("\x1f") + ["", "", "", ""])[:4]
-        names = [p.lstrip("\n") for p in parts[1:]]
-        files: dict[str, str] = {}
-        for i in range(0, len(names) - 1, 2):
-            change, path = names[i], key_of(names[i + 1])
-            if not change or path in HUB_NOISE:
-                continue
-            kind = change[0] if change[0] in "AD" else "M"
-            # A session's pieces count as one file: added or deleted only if all were.
-            files[path] = kind if files.get(path, kind) == kind else "M"
-        m = MACHINE_IN_MESSAGE.match(subject)
-        versions.append(
-            {
-                "rev": rev,
-                "short": rev[:7],
-                "time": int(ctime or 0),
-                "machine": m.group(1) if m else author,
-                "message": subject,
-                "files": [{"path": p, "change": c} for p, c in files.items()],
-            }
-        )
-    return versions
-
-
-def cmd_history(cfg: dict, limit: int = 50, path: str | None = None) -> dict:
-    if path is not None:
-        check_path(path, history_roots(cfg))
-    fetch_quietly(cfg)
-    if not history_ready(cfg):
-        return {"ok": True, "versions": []}
-    args = [
-        "--literal-pathspecs",
-        "log",
-        "-z",
-        "--no-merges",
-        "--no-renames",
-        "--name-status",
-        "--full-diff",
-        "--format=%x1e%H%x1f%ct%x1f%an%x1f%s",
-        f"--max-count={max(1, min(int(limit), 500))}",
-        main_ref(cfg),
-        "--",
-    ]
-    if path is not None:
-        args.append(path)
-    return {"ok": True, "versions": parse_log(git(cfg, *args).stdout)}
-
-
-def capped(text: str) -> tuple[str, bool]:
-    data = text.encode()
-    if len(data) <= SHOW_CAP:
-        return text, False
-    return data[:SHOW_CAP].decode(errors="ignore"), True
-
-
-def object_type(cfg: dict, rev: str, path: str) -> str:
-    proc = git(cfg, "cat-file", "-t", f"{rev}:{path}", check=False)
-    return proc.stdout.strip() if proc.returncode == 0 else ""
-
-
-def session_at(cfg: dict, rev: str, path: str) -> bytes | None:
-    """A session as it was at [rev]: its pieces joined, or an older agent's copy."""
-
-    def blob(name: str) -> bytes | None:
-        proc = subprocess.run(
-            ["git", "-C", str(repo_dir()), "cat-file", "blob", f"{rev}:{name}"],
-            env=git_env(cfg), capture_output=True, timeout=60,
-        )
-        return proc.stdout if proc.returncode == 0 else None
-
-    names = git(cfg, "ls-tree", "-r", "-z", "--name-only", rev, "--", path + PARTS, check=False).stdout
-    parts = sorted(n for n in names.split("\0") if PART_NAME.fullmatch(n))
-    if parts:
-        pieces = [unpack(blob(n)) for n in parts]
-        return None if any(p is None for p in pieces) else b"".join(pieces)
-    whole = unpack(blob(path + OLD_PACKED))
-    return whole if whole is not None else blob(path)
-
-
-def cmd_show(cfg: dict, rev: str, path: str) -> dict:
-    check_rev(rev)
-    check_path(path, history_roots(cfg))
-    if not history_ready(cfg):
-        raise SyncError("There is no memory history on this computer yet.")
-    full = resolve_rev(cfg, rev)
-    if is_session_file(path):
-        data = session_at(cfg, full, path)
-        text, truncated = capped((data or b"").decode(errors="replace"))
-        return {"ok": True, "rev": full, "path": path, "text": text, "exists": data is not None, "truncated": truncated, "diff": ""}
-    kind = object_type(cfg, full, path)
-    if kind and kind != "blob":
-        raise SyncError("That is a folder, not a file.")
-    text = git(cfg, "cat-file", "blob", f"{full}:{path}").stdout if kind else ""
-    diff = git(
-        cfg,
-        "--literal-pathspecs",
-        "show",
-        "--format=",
-        "-m",
-        "--first-parent",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-renames",
-        full,
-        "--",
-        path,
-    ).stdout
-    text, truncated = capped(text)
-    diff, _ = capped(diff)
-    return {
-        "ok": True,
-        "rev": full,
-        "path": path,
-        "text": text,
-        "exists": bool(kind),
-        "truncated": truncated,
-        "diff": diff,
-    }
-
-
-def restore_tree(cfg: dict, rev: str, paths: tuple[str, ...]) -> int:
-    """Makes `paths` in the hub's working tree and index what they were at
-    `rev`. Returns how many files that changes."""
-    paths = tuple(n for p in paths for n in stored_names(p))
-    git(cfg, "--literal-pathspecs", "rm", "-r", "-q", "--ignore-unmatch", "--", *paths)
-    for path in paths:
-        if object_type(cfg, rev, path):
-            git(cfg, "--literal-pathspecs", "checkout", rev, "--", path)
-    git(cfg, "add", "-A")
-    staged = git(cfg, "diff", "--cached", "--name-only", "-z").stdout
-    return len([p for p in staged.split("\0") if p])
-
-
-def cmd_restore(cfg: dict, rev: str, path: str | None = None) -> dict:
-    """Brings back an old version as a new commit, then shares and applies it
-    the way a sync does."""
-    if not cfg.get("sync"):
-        return {"ok": False, "error": "Memory sync is off on this computer; turn it on to restore."}
-    check_rev(rev)
-    if path is not None:
-        check_path(path, history_roots(cfg))
-    with sync_lock(wait=True):
-        first = sync_locked(cfg)
-        if not first.get("ok"):
-            return first
-        full = resolve_rev(cfg, rev)
-        paths = (path,) if path is not None else history_roots(cfg)
-        try:
-            changed = restore_tree(cfg, full, paths)
-            if not changed:
-                return {
-                    "ok": True,
-                    "rev": git(cfg, "rev-parse", "HEAD").stdout.strip(),
-                    "restored": full[:7],
-                    "files": 0,
-                }
-            what = path if path is not None else "memory"
-            git(cfg, "commit", "-q", "-m", f"Restored {what} to {full[:7]} from {cfg.get('machine')}")
-        except SyncError:
-            git(cfg, "reset", "-q", "--hard", "HEAD", check=False)
-            raise
-        new = git(cfg, "rev-parse", "HEAD").stdout.strip()
-        # Apply before syncing, or the sync would read the old files back in.
-        prefixes = enabled_prefixes(cfg)
-        apply_hub(cfg, {p for p in load_manifest() if p.startswith(prefixes)}, local_files(cfg))
-        second = sync_locked(cfg)
-        if not second.get("ok"):
-            return second
-    return {"ok": True, "rev": new, "restored": full[:7], "files": changed}
-
-
-# ---------------------------------------------------------------------------
 # Claude Code settings: hooks and environment
 
 HOOK_TAG = "multiplex-agent hook"
@@ -1555,7 +1196,7 @@ def settings_path() -> Path:
 def install_hooks(cfg: dict) -> dict:
     """Claude Code hooks when Claude is enabled, Codex's notify when Codex is."""
     ids = {t.id for t in enabled_tools(cfg)}
-    res = {"codex_notify": set_codex_notify("codex" in ids), "sync_command": install_commands(cfg)}
+    res = {"codex_notify": set_codex_notify("codex" in ids)}
     if "claude" not in ids:
         with contextlib.suppress(ValueError):
             res.update(uninstall_claude_hooks())
@@ -1569,57 +1210,6 @@ def uninstall_hooks() -> dict:
     remove_commands()
     set_rc_blocks(None)
     return uninstall_claude_hooks()
-
-
-# A "sync-memory" command in the tools that have user commands, so the AI
-# can be asked to sync from inside a session (Claude Code: /sync-memory).
-# The file is ours only while it carries COMMAND_TAG: a user's file of the
-# same name is never replaced or removed. Ours is not synced through the hub:
-# it names this machine's agent by its full path, and each machine's setup
-# writes (and uninstall removes) its own copy, so removing it on one machine
-# cannot delete it everywhere.
-COMMAND_TAG = "multiplex-agent command"
-
-
-def command_text() -> str:
-    agent = shlex.quote(str(agent_path()))
-    return (
-        "---\n"
-        "description: Sync AI memory with your other computers now (Multiplex)\n"
-        f"allowed-tools: Bash({agent} sync)\n"
-        "---\n"
-        f"<!-- {COMMAND_TAG}: added by Multiplex; `multiplex-agent uninstall` removes it -->\n"
-        f"Run `{agent} sync` with the Bash tool. It prints one line of JSON. Then report the result to me\n"
-        'in one line: when "ok" is true, say the memory is in sync and how many files were pushed,\n'
-        'pulled and applied ("skipped" means sync is off or another sync is running); otherwise say\n'
-        'it failed and quote "error". Do nothing else.\n'
-    )
-
-
-def command_paths(tools) -> list[Path]:
-    return [t.dir() / rel for t in tools for rel in t.commands]
-
-
-def install_commands(cfg: dict) -> bool:
-    """Writes our command file for the enabled tools (never over a user's own
-    file) and removes it from the others. Returns whether one is in place."""
-    enabled = enabled_tools(cfg)
-    placed = False
-    for path in command_paths(enabled):
-        if path.exists() and COMMAND_TAG not in file_text(path):
-            continue
-        write_if_changed(command_text().encode(), path)
-        placed = True
-    for path in command_paths(t for t in TOOLS.values() if t not in enabled):
-        if path.is_file() and COMMAND_TAG in file_text(path):
-            path.unlink()
-    return placed
-
-
-def remove_commands() -> None:
-    for path in command_paths(TOOLS.values()):
-        if path.is_file() and COMMAND_TAG in file_text(path):
-            path.unlink()
 
 
 def install_claude_hooks(cfg: dict) -> dict:
@@ -1717,7 +1307,7 @@ def set_codex_notify(on: bool) -> bool:
 
 
 def codex_notify(cfg: dict, payload: str) -> None:
-    """Codex finished a turn: push the memory and tell the phone."""
+    """Codex finished a turn: tell the phone and push the sessions."""
     try:
         event = json.loads(payload)
     except ValueError:
@@ -2549,40 +2139,260 @@ def cmd_desktop(action: str, value: str | None) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Shared memory from the phone: read and replace shared/MEMORY.md directly.
+# Hindsight: the one AI memory every computer shares.
+#
+# A self-hosted Hindsight server keeps the memory, in one bank for every
+# computer and every AI tool. Hindsight's own installer
+# (`npx @vectorize-io/hindsight-coding-agents install all`) wires hooks, MCP
+# and skills into each AI tool it finds here, and every piece reads the
+# server, the bank and the API key from ~/.hindsight/coding-agent.json. This
+# agent writes that file (mode 0600) before the installer runs, so the key is
+# never on a command line: the phone leaves it in hindsight_token_file()
+# (0600, over SFTP) and `hindsight setup` moves it into the config and
+# deletes the file. With no new key, the one already in the config is kept,
+# so setting up again (or after Hindsight was installed by hand) is safe.
 
-SHARED_CAP = 256 * 1024
+HINDSIGHT_PACKAGE = "@vectorize-io/hindsight-coding-agents@latest"
+HINDSIGHT_MARKER = "coding-agents"  # in every config entry the installer writes
+HINDSIGHT_TIMEOUT = 15 * 60
+HINDSIGHT_LOG_LINES = 40
+BANK_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 
 
-def cmd_shared_get(cfg: dict) -> dict:
-    return {"ok": True, "text": file_text(repo_dir() / SHARED_FILE)}
+def hindsight_config_path() -> Path:
+    return home() / ".hindsight" / "coding-agent.json"
 
 
-def cmd_shared_set(cfg: dict, text: str) -> dict:
-    """Replaces the shared memory with `text` (empty ends it) as one commit,
-    pushes it, and mirrors it into every enabled tool's instruction file."""
-    if not cfg.get("sync"):
-        return {"ok": False, "error": "Memory sync is off on this computer; turn it on to edit shared memory."}
-    with sync_lock(wait=True):
-        first = sync_locked(cfg)
-        if not first.get("ok"):
-            return first
-        target = repo_dir() / SHARED_FILE
-        new = norm_text(text)
-        if new:
-            write_if_changed(new.encode(), target)
-        elif target.exists():
-            target.unlink()
-        git(cfg, "add", "-A", "--", "shared")
-        if git(cfg, "diff", "--cached", "--name-only").stdout.strip():
-            git(cfg, "commit", "-q", "-m", f"Shared memory from {cfg.get('machine')}")
-        # Apply before syncing, or the sync would read the old blocks back in.
-        prefixes = enabled_prefixes(cfg)
-        apply_hub(cfg, {p for p in load_manifest() if p.startswith(prefixes)}, local_files(cfg))
-        second = sync_locked(cfg)
-        if not second.get("ok"):
-            return second
-        return {"ok": True, "rev": git(cfg, "rev-parse", "HEAD").stdout.strip()}
+def hindsight_token_file() -> Path:
+    return state_dir() / "hindsight.in"
+
+
+def load_hindsight() -> dict:
+    with contextlib.suppress(OSError, ValueError):
+        data = json.loads(hindsight_config_path().read_text())
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def save_hindsight(conf: dict) -> None:
+    path = hindsight_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(path, json.dumps(conf, indent=2) + "\n", mode=0o600)
+    os.chmod(path, 0o600)
+
+
+def check_url(url: str) -> str:
+    """A Hindsight server address: http(s), a host, nothing else odd."""
+    import urllib.parse
+
+    url = (url or "").strip().rstrip("/")
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc or re.search(r"[\s\x00-\x1f]", url):
+        raise ValueError("Enter the Hindsight server as http://host:port")
+    return url
+
+
+def hindsight_request(url: str, token: str, path: str, timeout: float = 8) -> tuple[int, object]:
+    """GETs [path] from the server: (status, parsed JSON). Status 0 means
+    it could not be reached."""
+    import urllib.error
+    import urllib.request
+
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url + path, headers=headers), timeout=timeout) as r:
+            body = r.read(4 * 1024 * 1024)
+            try:
+                return r.status, json.loads(body or b"null")
+            except ValueError:
+                return r.status, None
+    except urllib.error.HTTPError as e:
+        return e.code, None
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0, None
+
+
+def hindsight_check(url: str, token: str, bank: str) -> dict:
+    """Whether the server answers, takes the key, and already has the bank."""
+    health, _ = hindsight_request(url, "", "/health")
+    res = {"reachable": health == 200, "auth": "unknown", "bank_exists": None}
+    if health != 200:
+        return res
+    code, body = hindsight_request(url, token, "/v1/default/banks?limit=500")
+    res["auth"] = "ok" if code == 200 else "denied" if code in (401, 403) else "unknown"
+    if code == 200 and isinstance(body, dict):
+        res["bank_exists"] = any(isinstance(b, dict) and b.get("bank_id") == bank for b in body.get("banks") or [])
+    return res
+
+
+def hindsight_tools() -> list[dict]:
+    """Every AI tool Hindsight can be wired into, and whether it is here."""
+    rows = []
+    for t in (*TOOLS.values(), *HINDSIGHT_ONLY):
+        wired = any(HINDSIGHT_MARKER in file_text(home() / f) for f in t.hindsight if (home() / f).is_file())
+        rows.append(
+            {
+                "id": t.id,
+                "label": t.label,
+                "installed": t.installed() or t.dir().is_dir(),
+                "supported": bool(t.hindsight),
+                "wired": wired,
+            }
+        )
+    return rows
+
+
+def cmd_hindsight_status(check: bool = True) -> dict:
+    """What this computer uses for memory. Never says the key, only whether
+    there is one."""
+    conf = load_hindsight()
+    path = hindsight_config_path()
+    url = str(conf.get("apiUrl") or "")
+    bank = str(conf.get("bankId") or "")
+    tools = hindsight_tools()
+    res = {
+        "ok": True,
+        "configured": bool(url),
+        "server": url,
+        "mode": str(conf.get("serverMode") or ""),
+        "bank": bank,
+        "token": bool(conf.get("apiToken")),
+        "private": path.is_file() and path.stat().st_mode & 0o077 == 0,
+        "tools": tools,
+        "wired": [t["id"] for t in tools if t["wired"]],
+        "reachable": None,
+        "auth": "unknown",
+        "bank_exists": None,
+    }
+    if check and url:
+        res.update(hindsight_check(url, str(conf.get("apiToken") or ""), bank))
+    return res
+
+
+def find_npx() -> str | None:
+    """npx, also where a shell over SSH does not look (mise, nvm, volta, fnm)."""
+    custom = os.environ.get("MULTIPLEX_NPX")  # tests use a stand-in
+    if custom:
+        return custom
+    found = shutil.which("npx")
+    if found:
+        return found
+    h = home()
+
+    def newest(pattern: str) -> list[Path]:
+        return sorted(h.glob(pattern), key=lambda p: [int(n) for n in re.findall(r"\d+", str(p.relative_to(h)))], reverse=True)
+
+    candidates = [
+        *newest(".local/share/mise/installs/node/*/bin/npx"),
+        *newest(".nvm/versions/node/*/bin/npx"),
+        *newest(".local/share/fnm/node-versions/*/installation/bin/npx"),
+        h / ".volta" / "bin" / "npx",
+        h / ".local" / "bin" / "npx",
+        Path("/usr/local/bin/npx"),
+        Path("/opt/homebrew/bin/npx"),
+        Path("/usr/bin/npx"),
+    ]
+    for c in candidates:
+        if c.is_file() and os.access(c, os.X_OK):
+            return str(c)
+    return None
+
+
+def run_hindsight_installer(*args: str, secret: str = "") -> tuple[bool, str]:
+    """Runs Hindsight's installer with [args]: (worked, its last lines, with
+    [secret] blanked out should it ever print it)."""
+    npx = find_npx()
+    if not npx:
+        return False, "Node.js (npx) is needed on this computer for Hindsight. Install Node.js and try again."
+    env = dict(os.environ)
+    # Its own node, and the AI tools it registers MCP servers with.
+    env["PATH"] = os.pathsep.join(p for p in (str(Path(npx).parent), str(home() / ".local" / "bin"), env.get("PATH", "")) if p)
+    try:
+        proc = subprocess.run(
+            [npx, "-y", HINDSIGHT_PACKAGE, *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=HINDSIGHT_TIMEOUT,
+            env=env,
+            cwd=str(home()),
+        )
+    except subprocess.TimeoutExpired:
+        return False, "The Hindsight installer did not finish in time."
+    except OSError as e:
+        return False, str(e)
+    log = (proc.stdout + "\n" + proc.stderr).strip()
+    if secret:
+        log = log.replace(secret, "***")
+    log = "\n".join(log.splitlines()[-HINDSIGHT_LOG_LINES:])
+    return proc.returncode == 0, log
+
+
+def read_token() -> str:
+    """The key the phone left, read once and deleted."""
+    path = hindsight_token_file()
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+    finally:
+        with contextlib.suppress(OSError):
+            path.unlink()
+
+
+def cmd_hindsight_setup(url: str, bank: str) -> dict:
+    """Points this computer's AI tools at the Hindsight server [url] and
+    [bank]: config first (key included, 0600), then the installer, which
+    wires every AI tool it finds."""
+    token = read_token()
+    try:
+        url = check_url(url)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    if not BANK_RE.fullmatch(bank or ""):
+        return {"ok": False, "error": "A bank name is letters, digits and - _ . : (up to 64)."}
+    if any(c.isspace() for c in token):
+        return {"ok": False, "error": "That API key has spaces in it."}
+    conf = load_hindsight()
+    if not token:
+        # Set up before (by hand or by the app) for this server: keep its key.
+        if conf.get("apiToken") and str(conf.get("apiUrl") or "").rstrip("/") == url:
+            token = str(conf["apiToken"])
+        else:
+            return {"ok": False, "error": "No API key was given for this Hindsight server."}
+    check = hindsight_check(url, token, bank)
+    if check["auth"] == "denied":
+        return {"ok": False, "error": "The Hindsight server refused the API key.", **check}
+    conf.update(serverMode="self-hosted", apiUrl=url, apiToken=token, bankId=bank)
+    save_hindsight(conf)
+    ok, log = run_hindsight_installer("install", "all", "--server", "self-hosted", "--api-url", url, secret=token)
+    # Whatever the installer did to the file: this server, key and bank, private.
+    conf = load_hindsight()
+    conf.update(serverMode="self-hosted", apiUrl=url, apiToken=token, bankId=bank)
+    save_hindsight(conf)
+    if not ok:
+        why = log.splitlines()[-1] if log else "it failed"
+        return {"ok": False, "error": f"Hindsight's installer: {why}", "log": log}
+    res = cmd_hindsight_status(check=False) | check
+    res.update(log=log, cleaned=remove_old_memory())
+    return res
+
+
+def cmd_hindsight_off(forget: bool) -> dict:
+    """Unwires every AI tool here from Hindsight; with [forget], the config
+    (and its key) goes too. The memory stays on the server."""
+    ok, log = run_hindsight_installer("uninstall", "all")
+    if forget:
+        with contextlib.suppress(FileNotFoundError):
+            hindsight_config_path().unlink()
+    res = cmd_hindsight_status(check=False) | {"ok": ok, "log": log}
+    if not ok:
+        res["error"] = f"Hindsight's installer: {log.splitlines()[-1] if log else 'it failed'}"
+    return res
 
 
 def read_stdin_text(cap: int) -> str:
@@ -3245,13 +3055,14 @@ def public_config(cfg: dict) -> dict:
 
 def tools_list(cfg: dict) -> list[dict]:
     enabled = {t.id for t in enabled_tools(cfg)}
+    wired = {t["id"] for t in hindsight_tools() if t["wired"]}
     return [
         {
             "id": t.id,
             "label": t.label,
             "installed": t.installed(),
             "enabled": t.id in enabled,
-            "memory": bool(t.memory),
+            "memory": t.id in wired,  # shares the Hindsight memory
             "sessions": bool(t.transcripts and t.resume),
             "relay": bool(t.relay),
         }
@@ -3260,9 +3071,9 @@ def tools_list(cfg: dict) -> list[dict]:
 
 
 def cmd_tools(cfg: dict, enable: list[str], disable: list[str]) -> dict:
-    """Lists the tools, or turns some on or off. Turning one off takes the
-    shared memory block out of its instruction file; its files stay in the
-    hub for the machines that still use it."""
+    """Lists the tools, or turns some on or off. A tool turned off keeps its
+    sessions in the hub for the machines that still use it. (Its Hindsight
+    memory is the installer's: `hindsight setup` and `off`.)"""
     unknown = [i for i in (*enable, *disable) if i not in TOOLS]
     if unknown:
         return {"ok": False, "error": f"unknown tool {unknown[0]}"}
@@ -3271,8 +3082,6 @@ def cmd_tools(cfg: dict, enable: list[str], disable: list[str]) -> dict:
         ids = [i for i in TOOLS if (i in ids or i in enable) and i not in disable]
         cfg["tools"] = ids
         save_config(cfg)
-        for tool_id in disable:
-            remove_block(TOOLS[tool_id])
         if hooks_installed() or codex_notify_installed():
             with contextlib.suppress(SyncError, OSError):
                 install_hooks(cfg)
@@ -3304,6 +3113,7 @@ def cmd_status(cfg: dict) -> dict:
         "tools": [t.id for t in enabled_tools(cfg)],
         "omarchy": is_omarchy(),
         "root_pam": pam_installed(),
+        "hindsight": {k: v for k, v in cmd_hindsight_status(check=False).items() if k in ("configured", "server", "bank", "wired")},
         "last_sync": status.get("last_sync") or None,
         "last_sync_error": status.get("last_error") or None,
         "last_error": status.get("last_error", ""),
@@ -3383,17 +3193,15 @@ def main(argv: list[str] | None = None) -> int:
     d = sub.add_parser("desktop")
     d.add_argument("action")
     d.add_argument("value", nargs="?")
-    hs = sub.add_parser("history")
-    hs.add_argument("--limit", type=int, default=50)
-    hs.add_argument("--path")
-    sh = sub.add_parser("show")
-    sh.add_argument("rev")
-    sh.add_argument("path")
-    rs = sub.add_parser("restore")
-    rs.add_argument("rev")
-    rs.add_argument("--path")
-    sm = sub.add_parser("shared")
-    sm.add_argument("action", choices=("get", "set"))
+    hd = sub.add_parser("hindsight", help="the shared AI memory: a Hindsight server")
+    hsub = hd.add_subparsers(dest="hindsight_cmd", required=True)
+    hst = hsub.add_parser("status")
+    hst.add_argument("--offline", action="store_true", help="do not ask the server")
+    hse = hsub.add_parser("setup", help="the API key is read from ~/.local/state/multiplex/hindsight.in")
+    hse.add_argument("--url", required=True)
+    hse.add_argument("--bank", default="amir")
+    hof = hsub.add_parser("off")
+    hof.add_argument("--forget", action="store_true", help="also delete ~/.hindsight/coding-agent.json")
     sub.add_parser("live")
     sd = sub.add_parser("send")
     sd.add_argument("key")
@@ -3487,23 +3295,15 @@ def main(argv: list[str] | None = None) -> int:
             res = {"ok": False, "error": str(e)}
         out(res)
         return 0 if res.get("ok") else 1
-    elif args.cmd in ("history", "show", "restore"):
+    elif args.cmd == "hindsight":
         try:
-            if args.cmd == "history":
-                res = cmd_history(cfg, args.limit, args.path)
-            elif args.cmd == "show":
-                res = cmd_show(cfg, args.rev, args.path)
+            if args.hindsight_cmd == "status":
+                res = cmd_hindsight_status(check=not args.offline)
+            elif args.hindsight_cmd == "setup":
+                res = cmd_hindsight_setup(args.url, args.bank)
             else:
-                res = cmd_restore(cfg, args.rev, args.path)
-        except (SyncError, subprocess.TimeoutExpired, OSError) as e:
-            res = {"ok": False, "error": str(e)}
-        out(res)
-        return 0 if res.get("ok") else 1
-    elif args.cmd == "shared":
-        try:
-            text = read_stdin_text(SHARED_CAP) if args.action == "set" else None
-            res = cmd_shared_get(cfg) if text is None else cmd_shared_set(cfg, text)
-        except (SyncError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+                res = cmd_hindsight_off(args.forget)
+        except OSError as e:
             res = {"ok": False, "error": str(e)}
         out(res)
         return 0 if res.get("ok") else 1

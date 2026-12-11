@@ -101,98 +101,105 @@ class PathsTest(unittest.TestCase):
 
 
 class SyncTest(Base):
-    def test_memory_written_on_one_machine_appears_on_the_other(self):
-        (self.a.claude).mkdir(parents=True)
-        (self.a.claude / "CLAUDE.md").write_text("# rules\nbe brief\n")
+    """Only sessions go through the hub; memory is Hindsight's."""
+
+    def add_session(self, m: Machine, sid: str = "1234abcd-0000", text: str = "fix the login bug") -> Path:
+        proj = m.project("Work/app")
+        proj.mkdir(parents=True, exist_ok=True)
+        line = {"type": "user", "cwd": str(m.home / "Work/app"), "message": {"content": text}}
+        p = proj / f"{sid}.jsonl"
+        with p.open("a") as f:
+            f.write(json.dumps(line) + "\n")
+        return p
+
+    def test_a_session_on_one_machine_appears_on_the_other_and_memory_stays(self):
+        self.add_session(self.a)
+        self.a.write(".claude/CLAUDE.md", "# rules\nbe brief\n")
         mem = self.a.project("Work/app") / "memory"
         mem.mkdir(parents=True)
         (mem / "MEMORY.md").write_text("- [x](x.md)\n")
-        (self.a.claude / "skills" / "deploy").mkdir(parents=True)
-        (self.a.claude / "skills" / "deploy" / "SKILL.md").write_text("deploy")
+        self.a.write(".claude/skills/deploy/SKILL.md", "deploy")
         self.assertTrue(self.a.sync()["ok"])
 
         self.assertTrue(self.b.sync()["ok"])
-        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "# rules\nbe brief\n")
-        self.assertEqual((self.b.project("Work/app") / "memory" / "MEMORY.md").read_text(), "- [x](x.md)\n")
-        self.assertTrue((self.b.claude / "skills" / "deploy" / "SKILL.md").exists())
+        self.assertTrue((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
+        self.assertFalse((self.b.claude / "CLAUDE.md").exists())
+        self.assertFalse((self.b.project("Work/app") / "memory").exists())
+        self.assertFalse((self.b.claude / "skills").exists())
+        self.assertFalse(any("memory" in n or n.endswith((".md",)) for n in self.hub_tree() if n.startswith("claude/")))
+
+    def test_an_old_hubs_memory_is_never_applied_or_deleted(self):
+        """A hub from before Hindsight still holds memory files: they stay
+        there for older agents and never reach this machine."""
+        self.add_session(self.a)
+        self.assertTrue(self.a.sync()["ok"])
+        old = self.root / "old"
+        subprocess.run(["git", "clone", "-q", "-b", "memory", str(self.hub), str(old)], check=True)
+        (old / "claude").mkdir(exist_ok=True)
+        (old / "claude" / "CLAUDE.md").write_text("old rules\n")
+        (old / "shared").mkdir()
+        (old / "shared" / "MEMORY.md").write_text("shared\n")
+        g = lambda *cmd: subprocess.run(["git", "-C", str(old), *cmd], capture_output=True, text=True, check=True).stdout.strip()
+        g("add", "-A")
+        commit = g("-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", g("write-tree"), "-p", "HEAD", "-m", "Memory from old")
+        g("push", "-q", "origin", f"{commit}:refs/heads/memory")
+        # The manifest of an agent before 2.0 listed memory files as applied.
+        with self.b.use():
+            agent.save_manifest({"claude/CLAUDE.md", "shared/MEMORY.md"})
+        self.assertTrue(self.b.sync()["ok"])
+        self.assertFalse((self.b.claude / "CLAUDE.md").exists())
+        self.assertTrue((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
+        self.add_session(self.a, text="more")
+        self.assertTrue(self.a.sync()["ok"])
+        self.assertTrue({"claude/CLAUDE.md", "shared/MEMORY.md"} <= self.hub_tree())
 
     def test_backups_never_land_on_main(self):
         """GitHub counts the default branch (main) as the owner's work."""
-        self.a.write(".claude/CLAUDE.md", "one\n")
+        self.add_session(self.a)
         self.assertTrue(self.a.sync()["ok"])
         heads = subprocess.run(["git", "-C", str(self.hub), "branch", "--format=%(refname:short)"], capture_output=True, text=True).stdout.split()
         self.assertEqual(heads, ["memory"])
 
     def test_an_old_hub_on_main_moves_to_memory_and_main_is_left_alone(self):
-        # An old agent's hub: the memory on main.
-        self.a.write(".claude/CLAUDE.md", "old rules\n")
+        # An old agent's hub: everything on main.
+        self.add_session(self.a)
         self.assertTrue(self.a.sync()["ok"])
         git = lambda *a: subprocess.run(["git", "-C", str(self.hub), *a], capture_output=True, text=True, check=True).stdout.strip()
         git("branch", "-m", "memory", "main")
         old_main = git("rev-parse", "main")
 
-        # A new machine picks the memory up from main ...
+        # A new machine picks the sessions up from main ...
         self.assertTrue(self.b.sync()["ok"])
-        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "old rules\n")
+        session = self.b.project("Work/app") / "1234abcd-0000.jsonl"
+        self.assertIn("fix the login bug", session.read_text())
         # ... and its first sync makes memory, with main's history kept.
         self.assertEqual(git("rev-parse", "memory"), old_main)
-        self.b.write(".claude/CLAUDE.md", "new rules\n")
+        self.add_session(self.b, text="carried on")
         self.assertTrue(self.b.sync()["ok"])
         self.assertEqual(git("rev-parse", "main"), old_main)
-        self.assertEqual(self.hub_text("claude/CLAUDE.md"), "new rules\n")
         # Once memory exists, main is ignored.
         self.assertTrue(self.a.sync()["ok"])
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "new rules\n")
+        self.assertIn("carried on", (self.a.project("Work/app") / "1234abcd-0000.jsonl").read_text())
 
     def test_machine_state_is_never_synced(self):
-        self.a.claude.mkdir(parents=True)
+        self.add_session(self.a)
         (self.a.claude / ".credentials.json").write_text("secret")
         (self.a.claude / "settings.json").write_text("{}")
-        (self.a.claude / "CLAUDE.md").write_text("x")
         self.a.sync()
         self.b.sync()
         self.assertFalse((self.b.claude / ".credentials.json").exists())
         self.assertFalse((self.b.claude / "settings.json").exists())
 
-    def test_both_machines_editing_memory_keeps_both_lines(self):
-        for m in (self.a, self.b):
-            m.claude.mkdir(parents=True)
-        (self.a.claude / "CLAUDE.md").write_text("base\n")
-        self.a.sync()
-        self.b.sync()
-        (self.a.claude / "CLAUDE.md").write_text("base\nfrom alpha\n")
-        (self.b.claude / "CLAUDE.md").write_text("base\nfrom beta\n")
-        self.assertTrue(self.a.sync()["ok"])
-        self.assertTrue(self.b.sync()["ok"])
-        self.assertTrue(self.a.sync()["ok"])
-        for m in (self.a, self.b):
-            text = (m.claude / "CLAUDE.md").read_text()
-            self.assertIn("from alpha", text)
-            self.assertIn("from beta", text)
-
-    def test_deleting_on_one_machine_deletes_everywhere(self):
-        self.a.claude.mkdir(parents=True)
-        (self.a.claude / "commands").mkdir()
-        (self.a.claude / "commands" / "old.md").write_text("old")
-        self.a.sync()
-        self.b.sync()
-        self.assertTrue((self.b.claude / "commands" / "old.md").exists())
-        (self.b.claude / "commands" / "old.md").unlink()
-        self.b.sync()
-        self.a.sync()
-        self.assertFalse((self.a.claude / "commands" / "old.md").exists())
-
     def test_changed_here_deleted_there_keeps_the_change(self):
-        self.a.claude.mkdir(parents=True)
-        (self.a.claude / "CLAUDE.md").write_text("v1\n")
+        self.add_session(self.a)
         self.a.sync()
         self.b.sync()
-        (self.b.claude / "CLAUDE.md").unlink()
+        (self.b.project("Work/app") / "1234abcd-0000.jsonl").unlink()
         self.b.sync()
-        (self.a.claude / "CLAUDE.md").write_text("v2\n")
+        self.add_session(self.a, text="v2")
         result = self.a.sync()
         self.assertTrue(result["ok"], result)
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v2\n")
+        self.assertIn("v2", (self.a.project("Work/app") / "1234abcd-0000.jsonl").read_text())
 
     def test_sessions_follow_the_setting(self):
         proj = self.a.project("Work/app")
@@ -230,10 +237,9 @@ class SyncTest(Base):
             ["git", "-C", str(self.hub), "show", "--name-only", "--format=", "memory"], capture_output=True, text=True
         ).stdout.split()
 
-    def test_sessions_go_to_the_hub_in_compressed_pieces_and_memory_stays_plain(self):
+    def test_sessions_go_to_the_hub_in_compressed_pieces(self):
         proj = self.a.project("Work/app")
-        (proj / "memory").mkdir(parents=True)
-        (proj / "memory" / "MEMORY.md").write_text("- plain note\n")
+        proj.mkdir(parents=True)
         body = self.session_line("x" * 200) * 2000
         (proj / "1234abcd-0000.jsonl").write_text(body)
         with mock.patch.object(agent, "PART_SIZE", 64 * 1024):
@@ -243,8 +249,6 @@ class SyncTest(Base):
             self.assertGreater(len([n for n in names if "1234abcd-0000.jsonl.parts/" in n]), 3)
             self.assertFalse(any(n.endswith(("1234abcd-0000.jsonl", "1234abcd-0000.jsonl.gz")) for n in names))
             self.assertEqual(self.hub_session("1234abcd-0000.jsonl").decode(), body)
-            memory = next(n for n in names if n.endswith("memory/MEMORY.md"))
-            self.assertEqual(self.hub_text(memory), "- plain note\n")
 
             # The other machine gets the session back as plain text.
             self.assertTrue(self.b.sync()["ok"])
@@ -274,27 +278,25 @@ class SyncTest(Base):
             self.assertFalse((self.b.project("Work/app") / "1234abcd-0000.jsonl").exists())
 
     def test_unchanged_files_are_not_read_or_copied_again(self):
-        proj = self.a.project("Work/app")
-        (proj / "memory").mkdir(parents=True)
         for i in range(5):
-            (proj / "memory" / f"note{i}.md").write_text(f"note {i}\n")
+            self.add_session(self.a, sid=f"{i}234abcd-0000", text=f"session {i}")
         self.assertTrue(self.a.sync()["ok"])
         self.assertTrue(self.b.sync()["ok"])
 
-        (proj / "memory" / "note2.md").write_text("note 2, edited\n")
-        read = mock.Mock(wraps=agent.hub_bytes)
-        with mock.patch.object(agent, "hub_bytes", read):
+        self.add_session(self.a, sid="2234abcd-0000", text="one more turn")
+        written = mock.Mock(wraps=agent.write_hub)
+        with mock.patch.object(agent, "write_hub", written):
             self.assertTrue(self.a.sync()["ok"])
-        self.assertEqual([c.args[0].split("/")[-1] for c in read.call_args_list], ["note2.md"])
+        self.assertEqual([c.args[0].split("/")[-1] for c in written.call_args_list], ["2234abcd-0000.jsonl"])
 
         copied = mock.Mock(wraps=agent.read_hub)
         with mock.patch.object(agent, "read_hub", copied):
             self.assertTrue(self.b.sync()["ok"])
-        self.assertEqual({c.args[0].split("/")[-1] for c in copied.call_args_list}, {"note2.md"})
-        self.assertEqual((self.b.project("Work/app") / "memory" / "note2.md").read_text(), "note 2, edited\n")
+        self.assertEqual({c.args[0].split("/")[-1] for c in copied.call_args_list}, {"2234abcd-0000.jsonl"})
+        self.assertIn("one more turn", (self.b.project("Work/app") / "2234abcd-0000.jsonl").read_text())
 
     def test_a_sync_talks_to_the_hub_once_before_pushing(self):
-        self.a.write(".claude/CLAUDE.md", "rules\n")
+        self.add_session(self.a)
         self.assertTrue(self.a.sync()["ok"])
         calls = []
         real = agent.git
@@ -303,7 +305,7 @@ class SyncTest(Base):
             calls.append(args[0])
             return real(cfg, *args, **kw)
 
-        self.a.write(".claude/CLAUDE.md", "rules, edited\n")
+        self.add_session(self.a, text="edited")
         with mock.patch.object(agent, "git", spy):
             self.assertTrue(self.a.sync()["ok"])
         self.assertEqual([c for c in calls if c in ("fetch", "ls-remote", "push")], ["fetch", "push"])
@@ -373,22 +375,6 @@ class SyncTest(Base):
         with self.a.use(), mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}):
             ssh = agent.git_env({**self.a.cfg(), "key": "/k"})["GIT_SSH_COMMAND"]
             self.assertNotIn("ControlMaster", ssh)
-
-    def test_history_shows_a_session_as_one_file_with_its_text(self):
-        proj = self.a.project("Work/app")
-        proj.mkdir(parents=True)
-        body = self.session_line("y" * 300) * 400
-        (proj / "1234abcd-0000.jsonl").write_text(body)
-        with mock.patch.object(agent, "PART_SIZE", 16 * 1024):
-            self.assertTrue(self.a.sync()["ok"])
-            with self.a.use():
-                versions = agent.cmd_history(self.a.cfg())["versions"]
-                paths = [f["path"] for f in versions[0]["files"] if f["path"].startswith("claude/")]
-                self.assertEqual(len(paths), 1)
-                self.assertTrue(paths[0].endswith("1234abcd-0000.jsonl"))
-                shown = agent.cmd_show(self.a.cfg(), versions[0]["rev"], paths[0])
-        self.assertTrue(shown["exists"])
-        self.assertEqual(shown["text"], body[: len(shown["text"])])
 
     def test_sync_off_does_nothing(self):
         self.a.claude.mkdir(parents=True)
@@ -814,173 +800,6 @@ class RelayTest(Base):
             self.assertGreaterEqual(time.time() - start, 0.5)
 
 
-class HistoryTest(Base):
-    def write(self, m: Machine, rel: str, text: str):
-        p = m.claude / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
-
-    def hub_log(self) -> list[str]:
-        proc = subprocess.run(
-            ["git", "-C", str(self.hub), "log", "--format=%s", "memory"], capture_output=True, text=True, check=True
-        )
-        return proc.stdout.splitlines()
-
-    def three_versions(self) -> list[dict]:
-        """alpha writes v1, beta changes it to v2 and adds a skill, alpha adds notes."""
-        self.write(self.a, "CLAUDE.md", "v1\n")
-        self.assertTrue(self.a.sync()["ok"])
-        self.assertTrue(self.b.sync()["ok"])
-        self.write(self.b, "CLAUDE.md", "v2\n")
-        self.write(self.b, "skills/x/SKILL.md", "skill")
-        self.assertTrue(self.b.sync()["ok"])
-        self.assertTrue(self.a.sync()["ok"])
-        self.write(self.a, "commands/notes.md", "notes")
-        self.assertTrue(self.a.sync()["ok"])
-        with self.a.use():
-            return agent.cmd_history(self.a.cfg())["versions"]
-
-    def test_history_lists_versions_newest_first(self):
-        versions = self.three_versions()
-        self.assertEqual([v["machine"] for v in versions], ["alpha", "beta", "alpha"])
-        self.assertEqual(versions[0]["files"], [{"path": "claude/commands/notes.md", "change": "A"}])
-        self.assertEqual(
-            sorted(versions[1]["files"], key=lambda f: f["path"]),
-            [{"path": "claude/CLAUDE.md", "change": "M"}, {"path": "claude/skills/x/SKILL.md", "change": "A"}],
-        )
-        # README.md and .gitattributes are left out.
-        self.assertEqual(versions[2]["files"], [{"path": "claude/CLAUDE.md", "change": "A"}])
-        for v in versions:
-            self.assertRegex(v["rev"], r"^[0-9a-f]{40}$")
-            self.assertEqual(v["short"], v["rev"][:7])
-            self.assertIsInstance(v["time"], int)
-            self.assertEqual(v["message"], f"Memory from {v['machine']}")
-        with self.a.use():
-            self.assertEqual(len(agent.cmd_history(self.a.cfg(), limit=1)["versions"]), 1)
-
-    def test_history_of_one_path(self):
-        versions = self.three_versions()
-        with self.a.use():
-            only = agent.cmd_history(self.a.cfg(), path="claude/CLAUDE.md")["versions"]
-        self.assertEqual([v["rev"] for v in only], [versions[1]["rev"], versions[2]["rev"]])
-
-    def test_history_works_offline(self):
-        versions = self.three_versions()
-        with self.a.use():
-            offline = agent.cmd_history(self.a.cfg(remote=str(self.root / "missing.git")))
-        self.assertTrue(offline["ok"])
-        self.assertEqual([v["rev"] for v in offline["versions"]], [v["rev"] for v in versions])
-
-    def test_show_returns_old_text_and_diff(self):
-        versions = self.three_versions()
-        with self.a.use():
-            old = agent.cmd_show(self.a.cfg(), versions[2]["short"], "claude/CLAUDE.md")
-            self.assertEqual(old["text"], "v1\n")
-            self.assertTrue(old["exists"])
-            self.assertFalse(old["truncated"])
-            self.assertEqual(old["rev"], versions[2]["rev"])
-            self.assertIn("+v1", old["diff"])
-            changed = agent.cmd_show(self.a.cfg(), versions[1]["rev"], "claude/CLAUDE.md")
-            self.assertEqual(changed["text"], "v2\n")
-            self.assertIn("-v1", changed["diff"])
-            self.assertIn("+v2", changed["diff"])
-            missing = agent.cmd_show(self.a.cfg(), versions[2]["rev"], "claude/commands/notes.md")
-            self.assertEqual((missing["text"], missing["exists"]), ("", False))
-
-    def test_restoring_one_file_reaches_the_other_machine(self):
-        versions = self.three_versions()
-        self.write(self.b, "CLAUDE.md", "v3\n")
-        self.assertTrue(self.b.sync()["ok"])
-        with self.a.use():
-            res = agent.cmd_restore(self.a.cfg(), versions[2]["short"], "claude/CLAUDE.md")
-            self.assertTrue(res["ok"], res)
-            self.assertEqual(res["files"], 1)
-            self.assertEqual(res["restored"], versions[2]["short"])
-            newest = agent.cmd_history(self.a.cfg())["versions"][0]
-        self.assertEqual(newest["rev"], res["rev"])
-        self.assertEqual(newest["message"], f"Restored claude/CLAUDE.md to {versions[2]['short']} from alpha")
-        self.assertEqual(newest["machine"], "alpha")
-        self.assertEqual(self.hub_log()[0], newest["message"])
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v1\n")
-        self.assertTrue((self.a.claude / "skills/x/SKILL.md").exists())
-        self.assertTrue(self.b.sync()["ok"])
-        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "v1\n")
-        # A later sync does not undo it.
-        self.assertTrue(self.a.sync()["ok"])
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v1\n")
-
-    def test_restoring_all_memory_removes_later_files(self):
-        versions = self.three_versions()
-        with self.a.use():
-            res = agent.cmd_restore(self.a.cfg(), versions[2]["rev"])
-        self.assertTrue(res["ok"], res)
-        self.assertEqual(res["files"], 3)
-        self.assertEqual(self.hub_log()[0], f"Restored memory to {versions[2]['short']} from alpha")
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v1\n")
-        self.assertFalse((self.a.claude / "skills/x/SKILL.md").exists())
-        self.assertFalse((self.a.claude / "commands/notes.md").exists())
-        self.assertTrue(self.b.sync()["ok"])
-        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "v1\n")
-        self.assertFalse((self.b.claude / "skills/x/SKILL.md").exists())
-        self.assertFalse((self.b.claude / "commands/notes.md").exists())
-
-    def test_restore_without_a_change_makes_no_commit(self):
-        versions = self.three_versions()
-        before = self.hub_log()
-        with self.a.use():
-            res = agent.cmd_restore(self.a.cfg(), versions[1]["rev"], "claude/CLAUDE.md")
-        self.assertTrue(res["ok"], res)
-        self.assertEqual(res["files"], 0)
-        self.assertEqual(self.hub_log(), before)
-
-    def test_restore_refused_when_sync_is_off(self):
-        versions = self.three_versions()
-        with self.a.use():
-            res = agent.cmd_restore(self.a.cfg(sync=False), versions[2]["rev"])
-        self.assertEqual(res, {"ok": False, "error": "Memory sync is off on this computer; turn it on to restore."})
-
-    def test_bad_versions_and_paths_are_refused(self):
-        versions = self.three_versions()
-        rev = versions[2]["rev"]
-        bad_paths = (
-            "claude/../../etc/passwd",
-            "/etc/passwd",
-            "-x",
-            "--output=/tmp/x",
-            "README.md",
-            "claude/./CLAUDE.md",
-            "claude/",
-            "",
-        )
-        with self.a.use():
-            cfg = self.a.cfg()
-            for path in bad_paths:
-                with self.assertRaises(agent.SyncError, msg=path):
-                    agent.cmd_show(cfg, rev, path)
-                with self.assertRaises(agent.SyncError, msg=path):
-                    agent.cmd_restore(cfg, rev, path)
-                with self.assertRaises(agent.SyncError, msg=path):
-                    agent.cmd_history(cfg, path=path)
-            for bad in ("HEAD", "main", "abc", "-1234567", rev.upper(), rev + "0", "deadbeefdeadbeef"):
-                with self.assertRaises(agent.SyncError, msg=bad):
-                    agent.cmd_show(cfg, bad, "claude/CLAUDE.md")
-            # A commit that exists but is not part of the hub's history.
-            agent.git(cfg, "commit", "-q", "--allow-empty", "-m", "stray")
-            stray = agent.git(cfg, "rev-parse", "HEAD").stdout.strip()
-            agent.git(cfg, "reset", "-q", "--hard", "HEAD~1")
-            with self.assertRaises(agent.SyncError):
-                agent.cmd_show(cfg, stray, "claude/CLAUDE.md")
-            with self.assertRaises(agent.SyncError):
-                agent.cmd_restore(cfg, stray)
-        # Through the command line the error is JSON.
-        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg()):
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                code = agent.main(["show", rev, "/etc/passwd"])
-        self.assertEqual(code, 1)
-        self.assertEqual(json.loads(buf.getvalue()), {"ok": False, "error": "bad path"})
-
-
 class HubInitTest(Base):
     def test_hub_init_makes_a_bare_repo_and_a_git_only_key(self):
         with self.a.use():
@@ -1083,7 +902,7 @@ class ToolsTest(Base):
                 "label": "Codex",
                 "installed": True,
                 "enabled": True,
-                "memory": True,
+                "memory": False,  # not wired to Hindsight here
                 "sessions": True,
                 "relay": True,
             },
@@ -1115,206 +934,203 @@ class ToolsTest(Base):
             self.assertEqual([t["id"] for t in out["tools"] if t["enabled"]], ["claude"])
 
     def test_an_old_config_keeps_working(self):
-        # No "tools" in the config, an old manifest (paths inside claude/),
-        # old session records without "tool".
+        # No "tools" in the config, an old manifest (paths inside claude/,
+        # memory files among them), old session records without "tool".
         self.a.write(".claude/CLAUDE.md", "rules\n")
-        self.a.write(".claude/commands/old.md", "old")
         cfg = {k: v for k, v in self.a.cfg().items() if k != "tools"}
         with self.a.use():
             self.assertEqual([t.id for t in agent.enabled_tools(cfg)], ["claude"])
             self.assertTrue(agent.do_sync(cfg)["ok"])
             agent.manifest_path().write_text(json.dumps(["CLAUDE.md", "commands/old.md"]))
-            (self.a.claude / "commands" / "old.md").unlink()
+            self.assertEqual(agent.load_manifest(), set())
             self.assertTrue(agent.do_sync(cfg)["ok"])
             meta = {"id": "abcdef12-old", "machine": "x", "cwd": "~", "updated": 5, "title": "old"}
             agent.write_atomic(agent.repo_dir() / "sessions" / "abcdef12-old.json", json.dumps(meta))
             listed = agent.cmd_sessions_list(cfg, 10)["sessions"]
-        self.assertEqual(self.hub_tree() - {"README.md", ".gitattributes"}, {"claude/CLAUDE.md"})
+        self.assertEqual(self.hub_tree() - {"README.md", ".gitattributes"}, set())
+        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "rules\n")
         self.assertEqual(listed[0]["tool"], "claude")
 
-    def test_a_machine_without_a_tool_leaves_its_files_in_the_hub(self):
-        # Like an agent from before tools existed: it only knows claude/.
-        self.a.write(".codex/AGENTS.md", "codex rules\n")
-        self.a.write(".claude/CLAUDE.md", "v1\n")
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.b.write(".claude/CLAUDE.md", "v2\n")
-        self.assertTrue(self.b.sync(tools=["claude"])["ok"])
-        self.assertFalse((self.b.codex / "AGENTS.md").exists())
-        self.assertIn("codex/AGENTS.md", self.hub_tree())
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "codex rules\n")
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "v2\n")
-
-
-class ToolSyncTest(Base):
-    def test_codex_and_gemini_memory_travel_and_secrets_stay(self):
-        a = self.a
-        a.write(".codex/AGENTS.md", "codex rules\n")
-        a.write(".codex/skills/deploy/SKILL.md", "deploy")
-        a.write(".codex/skills/.system/imagegen/SKILL.md", "bundled")
-        a.write(".codex/auth.json", '{"token": "fake"}')
-        a.write(".codex/config.toml", "model = 'x'\n")
-        a.write(".codex/history.jsonl", "{}\n")
-        a.write(".codex/state_5.sqlite", "db")
-        a.write(".codex/skills/deploy/.env", "KEY=fake")
-        a.write(".gemini/GEMINI.md", "gemini rules\n")
-        a.write(".gemini/oauth_creds.json", '{"refresh_token": "fake"}')
-        a.write(".gemini/google_accounts.json", "{}")
-        a.write(".gemini/settings.json", "{}")
-        a.write(".claude/.credentials.json", "fake")
-        tools = ["claude", "codex", "gemini"]
-        self.assertTrue(a.sync(tools=tools)["ok"])
-        tree = self.hub_tree()
-        self.assertTrue({"codex/AGENTS.md", "codex/skills/deploy/SKILL.md", "gemini/GEMINI.md"} <= tree)
-        for path in tree:
-            name = path.rsplit("/", 1)[-1]
-            self.assertNotIn(name, SECRETS + ("settings.json", "history.jsonl", ".env"), path)
-            self.assertFalse(name.endswith(".sqlite"), path)
-            self.assertNotIn("/.system/", path)
-        self.assertTrue(self.b.sync(tools=tools)["ok"])
-        self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "codex rules\n")
-        self.assertEqual((self.b.codex / "skills/deploy/SKILL.md").read_text(), "deploy")
-        self.assertEqual((self.b.home / ".gemini/GEMINI.md").read_text(), "gemini rules\n")
-        for p in self.b.home.rglob("*"):
-            self.assertNotIn(p.name, SECRETS, p)
-        # An edit and a delete on beta reach alpha.
-        self.b.write(".codex/AGENTS.md", "codex rules\nmore\n")
-        (self.b.codex / "skills/deploy/SKILL.md").unlink()
-        self.assertTrue(self.b.sync(tools=tools)["ok"])
-        self.assertTrue(a.sync(tools=tools)["ok"])
-        self.assertEqual((a.codex / "AGENTS.md").read_text(), "codex rules\nmore\n")
-        self.assertFalse((a.codex / "skills/deploy/SKILL.md").exists())
-        self.assertTrue((a.codex / "auth.json").exists())
-
     def test_a_disabled_tool_is_not_touched(self):
-        self.a.write(".codex/AGENTS.md", "codex rules\n")
+        rollout = ".codex/sessions/2026/12/08/rollout-2026-12-08T01-11-41-01a25222-2dcb-7082-a615-928b9c509de6.jsonl"
+        self.a.write(rollout, json.dumps({"type": "session_meta", "payload": {"id": "x", "cwd": "/w"}}) + "\n")
         self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.b.write(".codex/AGENTS.md", "beta's own\n")
+        self.assertTrue(any(n.startswith("codex/sessions/") for n in self.hub_tree()))
         self.assertTrue(self.b.sync(tools=["claude"])["ok"])
-        self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "beta's own\n")
-        self.assertEqual(self.hub_text("codex/AGENTS.md"), "codex rules\n")
+        self.assertFalse(self.b.codex.exists())
+        self.assertTrue(any(n.startswith("codex/sessions/") for n in self.hub_tree()))
+        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
+        self.assertTrue((self.b.home / rollout).exists())
 
 
-class SharedMemoryTest(Base):
+class OldMemoryTest(Base):
+    """What agents before 2.0 left in the tools for memory sync goes when
+    Hindsight takes over; nothing else in those files is touched."""
+
+    def test_the_shared_block_and_the_sync_command_are_taken_out(self):
+        with self.a.use():
+            self.a.write(".claude/CLAUDE.md", "top\n\n" + block("use tabs\n") + "\nbottom\n")
+            self.a.write(".codex/AGENTS.md", block("use tabs\n"))
+            self.a.write(".gemini/GEMINI.md", "gemini rules\n")
+            ours = self.a.write(".claude/commands/sync-memory.md", f"<!-- {agent.COMMAND_TAG} -->\n")
+            self.assertEqual(agent.remove_old_memory(), ["claude", "codex"])
+            self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "top\n\nbottom\n")
+            self.assertFalse((self.a.codex / "AGENTS.md").exists())  # held nothing else
+            self.assertEqual((self.a.home / ".gemini/GEMINI.md").read_text(), "gemini rules\n")
+            self.assertFalse(ours.exists())
+            self.assertEqual(agent.remove_old_memory(), [])
+
+    def test_a_users_own_sync_command_stays(self):
+        with self.a.use():
+            mine = self.a.write(".claude/commands/sync-memory.md", "my own sync\n")
+            agent.remove_old_memory()
+            agent.uninstall_hooks()
+            self.assertEqual(mine.read_text(), "my own sync\n")
+
+
+FAKE_NPX = """#!/bin/sh
+# Stands in for npx: records its arguments and what the config held.
+printf '%s\\n' "$@" > "$HOME/npx-args"
+cp "$HOME/.hindsight/coding-agent.json" "$HOME/npx-saw-config" 2>/dev/null
+case "$3" in
+  install) mkdir -p "$HOME/.claude"; printf '{"hooks": {"Stop": [{"hooks": [{"command": "node ~/.hindsight/coding-agents/dist/claude-stop-hook.js"}]}]}}' > "$HOME/.claude/settings.json"
+           echo "detected: claude-code"; echo "claude-code: hooks merged" ;;
+  uninstall) printf '{}' > "$HOME/.claude/settings.json"; echo "claude-code: removed" ;;
+esac
+exit "${FAKE_NPX_EXIT:-0}"
+"""
+TOKEN = "hs-test-token-not-real"
+
+
+class HindsightTest(Base):
+    """`hindsight setup|status|off` with a stand-in for npx and the server;
+    MULTIPLEX_HINDSIGHT_LIVE=1 also checks the real server."""
+
     def setUp(self):
         super().setUp()
-        for m in (self.a, self.b):
-            m.claude.mkdir(parents=True)
-            m.codex.mkdir()
-        self.a.write(".claude/CLAUDE.md", "alpha claude\n")
-        self.a.write(".codex/AGENTS.md", "codex rules\n")
+        npx = self.root / "npx"
+        npx.write_text(FAKE_NPX)
+        npx.chmod(0o755)
+        self.env = mock.patch.dict(os.environ, {"MULTIPLEX_NPX": str(npx)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.server = {"/health": (200, {"status": "healthy"}), "/v1/default/banks?limit=500": (200, {"banks": [{"bank_id": "amir"}]})}
+        self.asked = []
 
-    def start_shared(self):
-        """alpha starts shared memory by writing the block in its CLAUDE.md."""
-        self.a.write(".claude/CLAUDE.md", "alpha claude\n\n" + block("use tabs\n"))
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
+        def fake(url, token, path, timeout=8):
+            self.asked.append((url, token, path))
+            return self.server.get(path, (404, None))
 
-    def test_no_shared_memory_adds_no_block(self):
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "alpha claude\n")
-        self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "codex rules\n")
+        patch = mock.patch.object(agent, "hindsight_request", fake)
+        patch.start()
+        self.addCleanup(patch.stop)
 
-    def test_the_block_is_mirrored_into_every_tool(self):
-        self.start_shared()
-        self.assertEqual(self.hub_text("shared/MEMORY.md"), "use tabs\n")
-        # In the hub the tool's own file is without the block.
-        self.assertEqual(self.hub_text("claude/CLAUDE.md"), "alpha claude\n")
-        self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "codex rules\n\n" + block("use tabs\n"))
-        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "alpha claude\n\n" + block("use tabs\n"))
-        # beta had no AGENTS.md of its own: the hub's, plus the block.
-        self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "codex rules\n\n" + block("use tabs\n"))
-        # Stable: another round changes nothing.
-        before = self.hub_tree(), self.hub_text("claude/CLAUDE.md")
-        self.assertEqual(self.a.sync(tools=BOTH)["pushed"], 0)
-        self.assertEqual((self.hub_tree(), self.hub_text("claude/CLAUDE.md")), before)
+    def give_token(self, token: str = TOKEN):
+        agent.write_atomic(agent.hindsight_token_file(), token + "\n", mode=0o600)
 
-    def test_an_edit_in_any_tool_flows_back(self):
-        self.start_shared()
-        text = (self.b.codex / "AGENTS.md").read_text().replace("use tabs\n", "use tabs\nno emojis\n")
-        (self.b.codex / "AGENTS.md").write_text(text)
-        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
-        self.assertEqual(self.hub_text("shared/MEMORY.md"), "use tabs\nno emojis\n")
-        self.assertEqual((self.b.claude / "CLAUDE.md").read_text(), "alpha claude\n\n" + block("use tabs\nno emojis\n"))
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "alpha claude\n\n" + block("use tabs\nno emojis\n"))
+    def config(self) -> dict:
+        return json.loads(agent.hindsight_config_path().read_text())
 
-    def test_the_most_recently_changed_copy_wins(self):
-        self.start_shared()
-        claude_md, agents_md = self.a.claude / "CLAUDE.md", self.a.codex / "AGENTS.md"
-        claude_md.write_text("alpha claude\n\n" + block("from claude\n"))
-        agents_md.write_text("codex rules\n\n" + block("from codex\n"))
-        now = time.time()
-        os.utime(claude_md, (now - 100, now - 100))
-        os.utime(agents_md, (now, now))
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.assertEqual(self.hub_text("shared/MEMORY.md"), "from codex\n")
-        self.assertEqual(claude_md.read_text(), "alpha claude\n\n" + block("from codex\n"))
-
-    def test_text_outside_the_block_is_left_alone(self):
-        self.start_shared()
-        p = self.b.claude / "CLAUDE.md"
-        p.write_text("top\n\n" + block("use tabs\n") + "\nbottom\n")
-        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
-        self.assertEqual(self.hub_text("claude/CLAUDE.md"), "top\n\nbottom\n")
-        # The shared text changes elsewhere: the block changes in place.
-        a_md = self.a.codex / "AGENTS.md"
-        a_md.write_text(a_md.read_text().replace("use tabs", "use spaces"))
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
-        self.assertEqual(p.read_text(), "top\n\n" + block("use spaces\n") + "\nbottom\n")
-
-    def test_turning_a_tool_off_removes_its_block(self):
-        self.start_shared()
-        with self.b.use():
-            self.b.write(".codex/AGENTS.md", "beta codex\n\n" + block("use tabs\n"))
-            agent.cmd_tools(self.b.cfg(tools=BOTH), [], ["codex"])
-            self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "beta codex\n")
+    def test_setup_wires_the_tools_with_the_key_never_on_a_command_line(self):
         with self.a.use():
-            # A file that held nothing but the block goes away with it.
-            (self.a.codex / "AGENTS.md").write_text(block("use tabs\n"))
-            agent.cmd_tools(self.a.cfg(tools=BOTH), [], ["codex"])
-            self.assertFalse((self.a.codex / "AGENTS.md").exists())
+            self.a.write(".claude/CLAUDE.md", "mine\n\n" + block("old shared\n"))
+            self.give_token()
+            code, res = run_main("hindsight", "setup", "--url", "http://hs.example:8888/", "--bank", "amir")
+            self.assertEqual(code, 0, res)
+            self.assertNotIn(TOKEN, json.dumps(res))
+            args = (self.a.home / "npx-args").read_text().split()
+            self.assertEqual(args, ["-y", agent.HINDSIGHT_PACKAGE, "install", "all", "--server", "self-hosted", "--api-url", "http://hs.example:8888"])
+            # The installer found the key in the config, which was private already.
+            saw = json.loads((self.a.home / "npx-saw-config").read_text())
+            self.assertEqual(saw["apiToken"], TOKEN)
+            self.assertEqual(self.config(), {"serverMode": "self-hosted", "apiUrl": "http://hs.example:8888", "apiToken": TOKEN, "bankId": "amir"})
+            self.assertEqual(agent.hindsight_config_path().stat().st_mode & 0o777, 0o600)
+            self.assertFalse(agent.hindsight_token_file().exists())
+            self.assertEqual((res["server"], res["bank"], res["token"], res["private"]), ("http://hs.example:8888", "amir", True, True))
+            self.assertEqual((res["reachable"], res["auth"], res["bank_exists"]), (True, "ok", True))
+            self.assertEqual(res["wired"], ["claude"])
+            self.assertEqual(res["cleaned"], ["claude"])
+            self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "mine\n")
+            self.assertIn(("http://hs.example:8888", TOKEN, "/v1/default/banks?limit=500"), self.asked)
 
-    def test_emptying_the_block_ends_shared_memory(self):
-        self.start_shared()
-        (self.a.claude / "CLAUDE.md").write_text("alpha claude\n\n" + block(""))
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.assertNotIn("shared/MEMORY.md", self.hub_tree())
-        self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "alpha claude\n")
-        self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "codex rules\n")
-
-
-class ToolHistoryTest(Base):
-    def test_history_show_and_restore_of_a_codex_file(self):
-        self.a.write(".codex/AGENTS.md", "v1\n")
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
-        self.a.write(".codex/AGENTS.md", "v2\n")
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+    def test_setup_again_keeps_the_key_and_the_rest_of_the_config(self):
         with self.a.use():
-            cfg = self.a.cfg(tools=BOTH)
-            versions = agent.cmd_history(cfg, path="codex/AGENTS.md")["versions"]
-            self.assertEqual(len(versions), 2)
-            self.assertEqual(agent.cmd_show(cfg, versions[1]["rev"], "codex/AGENTS.md")["text"], "v1\n")
-            res = agent.cmd_restore(cfg, versions[1]["short"], "codex/AGENTS.md")
-            self.assertTrue(res["ok"], res)
-            self.assertEqual(res["files"], 1)
-            self.assertEqual((self.a.codex / "AGENTS.md").read_text(), "v1\n")
-            # A tool that is off here is not something to read or restore.
-            with self.assertRaises(agent.SyncError):
-                agent.cmd_show(self.a.cfg(tools=["claude"]), versions[1]["rev"], "codex/AGENTS.md")
-            with self.assertRaises(agent.SyncError):
-                agent.cmd_history(cfg, path="cursor/AGENTS.md")
-        self.assertEqual(self.hub_text("codex/AGENTS.md"), "v1\n")
-        self.assertTrue(self.b.sync(tools=BOTH)["ok"])
-        self.assertEqual((self.b.codex / "AGENTS.md").read_text(), "v1\n")
+            agent.save_hindsight({"serverMode": "self-hosted", "apiUrl": "http://hs.example:8888", "apiToken": TOKEN, "bankId": "old", "mcpServerName": "mine"})
+            code, res = run_main("hindsight", "setup", "--url", "http://hs.example:8888", "--bank", "team")
+            self.assertEqual(code, 0, res)
+            self.assertEqual(self.config()["apiToken"], TOKEN)
+            self.assertEqual(self.config()["bankId"], "team")
+            self.assertEqual(self.config()["mcpServerName"], "mine")
+            # Another server needs its own key.
+            code, res = run_main("hindsight", "setup", "--url", "http://other:8888", "--bank", "team")
+            self.assertEqual((code, res["error"]), (1, "No API key was given for this Hindsight server."))
+            self.assertEqual(self.config()["apiUrl"], "http://hs.example:8888")
 
-    def test_shared_memory_has_history(self):
-        self.a.write(".claude/CLAUDE.md", block("one\n"))
-        self.assertTrue(self.a.sync(tools=BOTH)["ok"])
+    def test_a_refused_key_or_bad_input_changes_nothing(self):
         with self.a.use():
-            versions = agent.cmd_history(self.a.cfg(tools=BOTH), path="shared/MEMORY.md")["versions"]
-        self.assertEqual(versions[0]["files"], [{"path": "shared/MEMORY.md", "change": "A"}])
+            self.server["/v1/default/banks?limit=500"] = (401, None)
+            self.give_token("wrong")
+            code, res = run_main("hindsight", "setup", "--url", "http://hs.example:8888")
+            self.assertEqual((code, res["error"]), (1, "The Hindsight server refused the API key."))
+            self.assertFalse(agent.hindsight_config_path().exists())
+            self.assertFalse((self.a.home / "npx-args").exists())
+            self.assertFalse(agent.hindsight_token_file().exists(), "the key file is gone either way")
+            for url, bank in (("ftp://x", "amir"), ("http://x y", "amir"), ("http://x", "../etc"), ("http://x", "")):
+                self.give_token()
+                code, res = run_main("hindsight", "setup", "--url", url, "--bank", bank)
+                self.assertEqual(code, 1, (url, bank))
+            self.assertFalse(agent.hindsight_config_path().exists())
+
+    def test_an_installer_failure_is_reported_without_the_key(self):
+        with self.a.use(), mock.patch.dict(os.environ, {"FAKE_NPX_EXIT": "1"}):
+            self.give_token()
+            code, res = run_main("hindsight", "setup", "--url", "http://hs.example:8888")
+            self.assertEqual(code, 1)
+            self.assertIn("Hindsight's installer", res["error"])
+            self.assertNotIn(TOKEN, json.dumps(res))
+            # Without npx at all.
+            with mock.patch.object(agent, "find_npx", lambda: None):
+                self.give_token()
+                code, res = run_main("hindsight", "setup", "--url", "http://hs.example:8888")
+            self.assertIn("Node.js", res["error"])
+
+    def test_status_never_says_the_key_and_reports_an_unreachable_server(self):
+        with self.a.use():
+            code, res = run_main("hindsight", "status")
+            self.assertEqual((code, res["configured"], res["reachable"]), (0, False, None))
+            ids = [t["id"] for t in res["tools"]]
+            self.assertEqual(ids, ["claude", "codex", "gemini", "opencode", "qwen", "cursor"])
+            self.assertFalse(next(t for t in res["tools"] if t["id"] == "gemini")["supported"])
+            agent.save_hindsight({"serverMode": "self-hosted", "apiUrl": "http://hs.example:8888", "apiToken": TOKEN, "bankId": "amir"})
+            self.server["/health"] = (0, None)
+            code, res = run_main("hindsight", "status")
+            self.assertEqual((res["configured"], res["reachable"], res["auth"]), (True, False, "unknown"))
+            self.assertNotIn(TOKEN, json.dumps(res))
+            # The computer's status carries the short version, without asking the server.
+            self.asked.clear()
+            status = agent.cmd_status(self.a.cfg())
+            self.assertEqual(status["hindsight"], {"configured": True, "server": "http://hs.example:8888", "bank": "amir", "wired": []})
+            self.assertEqual(self.asked, [])
+            self.assertNotIn(TOKEN, json.dumps(status))
+
+    def test_off_unwires_and_forget_removes_the_config(self):
+        with self.a.use():
+            self.give_token()
+            self.assertEqual(run_main("hindsight", "setup", "--url", "http://hs.example:8888")[0], 0)
+            code, res = run_main("hindsight", "off")
+            self.assertEqual((code, res["wired"]), (0, []))
+            self.assertEqual((self.a.home / "npx-args").read_text().split(), ["-y", agent.HINDSIGHT_PACKAGE, "uninstall", "all"])
+            self.assertTrue(agent.hindsight_config_path().exists())
+            self.assertEqual(run_main("hindsight", "off", "--forget")[0], 0)
+            self.assertFalse(agent.hindsight_config_path().exists())
+
+
+@unittest.skipUnless(os.environ.get("MULTIPLEX_HINDSIGHT_LIVE") == "1", "set MULTIPLEX_HINDSIGHT_LIVE=1 to ask the real server")
+class HindsightLiveTest(unittest.TestCase):
+    def test_the_real_server_answers_and_takes_this_machines_key(self):
+        conf = json.loads((Path.home() / ".hindsight" / "coding-agent.json").read_text())
+        res = agent.hindsight_check(conf["apiUrl"], conf["apiToken"], conf.get("bankId", "amir"))
+        self.assertEqual((res["reachable"], res["auth"]), (True, "ok"))
 
 
 class CodexSessionsTest(Base):
@@ -1498,83 +1314,6 @@ def run_main(*argv, stdin: bytes = b"") -> tuple[int, dict]:
     with redirect_stdout(buf), mock.patch.object(sys, "stdin", fake_in):
         code = agent.main(list(argv))
     return code, json.loads(buf.getvalue())
-
-
-class SharedCommandTest(Base):
-    def test_shared_memory_is_read_and_replaced_from_the_phone(self):
-        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg()):
-            self.a.write(".claude/CLAUDE.md", "mine\n")
-            self.assertEqual(run_main("shared", "get"), (0, {"ok": True, "text": ""}))
-            code, res = run_main("shared", "set", stdin='Use tabs.\nNo "emoji" ✓\n'.encode())
-            self.assertEqual(code, 0, res)
-            self.assertRegex(res["rev"], r"^[0-9a-f]{40}$")
-            self.assertEqual(run_main("shared", "get")[1]["text"], 'Use tabs.\nNo "emoji" ✓\n')
-            self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "mine\n\n" + block('Use tabs.\nNo "emoji" ✓\n'))
-        self.assertEqual(self.hub_text("shared/MEMORY.md"), 'Use tabs.\nNo "emoji" ✓\n')
-        log = subprocess.run(
-            ["git", "-C", str(self.hub), "log", "-1", "--format=%s", "memory"], capture_output=True, text=True
-        )
-        self.assertEqual(log.stdout.strip(), "Shared memory from alpha")
-        self.assertTrue(self.b.sync()["ok"])
-        self.assertIn('No "emoji" ✓', (self.b.claude / "CLAUDE.md").read_text())
-        # Emptying it ends shared memory everywhere.
-        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg()):
-            self.assertEqual(run_main("shared", "set", stdin=b"\n")[0], 0)
-            self.assertEqual((self.a.claude / "CLAUDE.md").read_text(), "mine\n")
-        self.assertNotIn("shared/MEMORY.md", self.hub_tree())
-
-    def test_shared_set_is_refused_when_sync_is_off_or_the_text_is_bad(self):
-        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg(sync=False)):
-            code, res = run_main("shared", "set", stdin=b"x")
-            self.assertEqual(code, 1)
-            self.assertEqual(
-                res, {"ok": False, "error": "Memory sync is off on this computer; turn it on to edit shared memory."}
-            )
-        with self.a.use(), mock.patch.object(agent, "load_config", lambda: self.a.cfg()):
-            self.assertIn("too long", run_main("shared", "set", stdin=b"x" * (256 * 1024 + 1))[1]["error"])
-            self.assertIn("UTF-8", run_main("shared", "set", stdin=b"\xff\xfe")[1]["error"])
-        self.assertEqual(self.hub_tree(), set())
-
-
-class SyncCommandFileTest(Base):
-    def path(self, m: Machine) -> Path:
-        return m.claude / "commands" / "sync-memory.md"
-
-    def test_installed_for_claude_not_synced_and_removed(self):
-        with self.a.use():
-            res = agent.install_hooks(self.a.cfg(tools=["claude", "codex"]))
-            self.assertTrue(res["sync_command"])
-            text = self.path(self.a).read_text()
-            self.assertTrue(text.startswith("---\ndescription: "))
-            self.assertIn(agent.COMMAND_TAG, text)
-            self.assertIn(f"{agent.agent_path()} sync", text)
-            self.assertIn(f"allowed-tools: Bash({agent.agent_path()} sync)", text)
-            # Codex has no custom prompts to put one in.
-            self.assertFalse((self.a.codex / "prompts").exists())
-            self.a.write(".claude/commands/deploy.md", "deploy it")
-            self.assertTrue(self.a.sync()["ok"])
-        # Each machine writes its own: ours never goes through the hub.
-        self.assertIn("claude/commands/deploy.md", self.hub_tree())
-        self.assertNotIn("claude/commands/sync-memory.md", self.hub_tree())
-        with self.a.use():
-            agent.cmd_tools(self.a.cfg(), [], ["claude"])
-            self.assertFalse(self.path(self.a).exists())
-            agent.install_hooks(self.a.cfg(tools=["claude"]))
-            self.assertTrue(self.path(self.a).exists())
-            agent.uninstall_hooks()
-            self.assertFalse(self.path(self.a).exists())
-            self.assertTrue((self.a.claude / "commands" / "deploy.md").exists())
-
-    def test_a_users_own_file_is_never_replaced_or_removed(self):
-        with self.a.use():
-            mine = self.a.write(".claude/commands/sync-memory.md", "my own sync\n")
-            res = agent.install_hooks(self.a.cfg(tools=["claude"]))
-            self.assertFalse(res["sync_command"])
-            self.assertEqual(mine.read_text(), "my own sync\n")
-            agent.uninstall_hooks()
-            self.assertEqual(mine.read_text(), "my own sync\n")
-            self.assertTrue(self.a.sync()["ok"])
-        self.assertIn("claude/commands/sync-memory.md", self.hub_tree())  # theirs syncs like any file
 
 
 class RcBlockTest(Base):
