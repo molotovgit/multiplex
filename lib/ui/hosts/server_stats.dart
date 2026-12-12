@@ -1,4 +1,5 @@
-/// A snapshot of how busy a server is, read from Linux's /proc files.
+/// A snapshot of how busy a server is, read from Linux's /proc files or a
+/// Mac's own tools.
 class ServerStats {
   const ServerStats({
     required this.cpuPercent,
@@ -29,7 +30,8 @@ class ServerStats {
 
   /// One command for `sh` that prints everything [parse] reads. It reads
   /// the CPU counters twice, a second apart, to see how busy the CPU is
-  /// right now. On a system without Linux's /proc it prints "unsupported".
+  /// right now. A Mac prints the same lines from top, sysctl and vm_stat; any
+  /// other system prints "unsupported".
   /// Wrapped in `sh -c` so it works whatever the user's login shell is.
   static const command =
       "sh -c '"
@@ -39,6 +41,18 @@ class ServerStats {
       r'echo "load $(cat /proc/loadavg 2>/dev/null)"; '
       r'echo "uptime $(cat /proc/uptime 2>/dev/null)"; '
       r'echo "disk $(df -Pk / 2>/dev/null | tail -n 1)"; '
+      // A Mac has no /proc: the same lines from its own tools. Memory that
+      // is free, inactive, speculative or purgeable is there for the taking;
+      // the disk is the data volume, "/" being the read-only system one.
+      r'elif [ "$(uname -s)" = Darwin ]; then '
+      r'echo "cpuidle $(top -l 2 -n 0 -s 1 | grep "CPU usage" | tail -n 1 | sed -E "s/.* ([0-9.]+)% idle.*/\1/")"; '
+      r'echo "MemTotal: $(( $(sysctl -n hw.memsize) / 1024 )) kB"; '
+      r'n=0; for v in $(vm_stat | grep -E "^Pages (free|inactive|speculative|purgeable):" | tr -dc "0-9\n"); do n=$((n + v)); done; '
+      r'echo "MemAvailable: $(( n * $(sysctl -n hw.pagesize) / 1024 )) kB"; '
+      r'echo "load $(sysctl -n vm.loadavg | tr -d "{}")"; '
+      r'echo "uptime $(( $(date +%s) - $(sysctl -n kern.boottime | cut -d, -f1 | tr -dc "0-9") ))"; '
+      r'd=/; [ -d /System/Volumes/Data ] && d=/System/Volumes/Data; '
+      r'echo "disk $(df -Pk $d 2>/dev/null | tail -n 1)"; '
       'else echo unsupported; fi'
       "'";
 
@@ -58,7 +72,7 @@ class ServerStats {
     final available = mem['MemAvailable'] ?? ((mem['MemFree'] ?? 0) + (mem['Buffers'] ?? 0) + (mem['Cached'] ?? 0));
     final (diskUsed, diskTotal) = _disk(_after(lines, 'disk '));
     return ServerStats(
-      cpuPercent: cpu.length >= 2 ? _cpuBusy(cpu[0], cpu[1]) : null,
+      cpuPercent: cpu.length >= 2 ? _cpuBusy(cpu[0], cpu[1]) : _busyFromIdle(_after(lines, 'cpuidle ')),
       memUsedKb: (total - available).clamp(0, total),
       memTotalKb: total,
       diskUsedKb: diskUsed,
@@ -85,6 +99,12 @@ class ServerStats {
     final total = sum(b) - sum(a);
     if (total <= 0) return null;
     return ((total - (idle(b) - idle(a))) * 100 / total).clamp(0.0, 100.0);
+  }
+
+  /// A Mac's `top` gives the idle share; busy is the rest.
+  static double? _busyFromIdle(String text) {
+    final idle = double.tryParse(text);
+    return idle == null ? null : (100 - idle).clamp(0.0, 100.0);
   }
 
   /// `df -Pk` line: filesystem, size, used, available, capacity, mount.

@@ -26,8 +26,29 @@ uptime 266400.55 1000000.00
 disk /dev/sda1 104857600 52428800 52428800 50% /
 ''';
 
+/// What the status command prints on a Mac (from top, sysctl, vm_stat and
+/// df on the data volume).
+const macOutput = '''
+cpuidle 72.34
+MemTotal: 16777216 kB
+MemAvailable: 7909248 kB
+load 6.66 4.78 4.10
+uptime 19874
+disk /dev/disk3s1 239362496 92116764 119400288 44% /System/Volumes/Data
+''';
+
 void main() {
   group('parse', () {
+    test('a Mac: CPU from its idle share, memory, disk, load and uptime', () {
+      final s = ServerStats.parse(macOutput)!;
+      expect(s.cpuPercent, closeTo(27.66, 0.01));
+      expect(s.memTotalKb, 16777216);
+      expect(s.memUsedKb, 16777216 - 7909248);
+      expect((s.diskUsedKb, s.diskTotalKb), (92116764, 239362496));
+      expect(s.load, [6.66, 4.78, 4.10]);
+      expect(s.uptime, const Duration(seconds: 19874));
+    });
+
     test('reads CPU, memory, disk, load and uptime', () {
       final s = ServerStats.parse(linuxOutput)!;
       // 200 ticks passed, 110 of them idle or waiting: 45 % busy.
@@ -69,6 +90,7 @@ void main() {
       expect("'".allMatches(ServerStats.command).length, 2);
       expect(ServerStats.command, contains('/proc/stat'));
       expect(ServerStats.command, contains('echo unsupported'));
+      expect(ServerStats.command, contains('Darwin'));
     });
   });
 
